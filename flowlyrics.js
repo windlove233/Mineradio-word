@@ -127,6 +127,7 @@
     module.exports={plan,point,trail,camera,project};return;
   }
 
+  if(document.getElementById('flowlyrics-stage'))return;
   const canvas=document.createElement('canvas');
   canvas.id='flowlyrics-stage';
   canvas.setAttribute('aria-hidden','true');
@@ -138,6 +139,7 @@
   if(!nativeStage||!bar)return;
   nativeStage.after(canvas);
   const ctx=canvas.getContext('2d',{alpha:false});
+  if(!ctx){canvas.remove();return;}
   const ink='#223f44';
   const pi=Math.PI;
   let width,height,scale,paper;
@@ -238,13 +240,6 @@
   let enabled=false,score,source,track,media,token,length,duration,previous,failed=false;
   const grid=document.getElementById('preset-grid');
   if(!grid){canvas.remove();return;}
-  // MR hides the native Visual Lab in simple mode. Use its own DIY layout
-  // on a fresh profile, respecting explicit choices and leaving preferences intact.
-  try{
-    if(!window.diyPlayerMode && window.DIY_MODE_STORE_KEY &&
-       localStorage.getItem(window.DIY_MODE_STORE_KEY)===null)
-      window.applyDiyMode?.(true,{save:false});
-  }catch{}
   const card=document.createElement('div');
   card.id='flowlyrics-preset';
   card.className='preset-card';
@@ -252,7 +247,7 @@
   card.tabIndex=0;
   card.setAttribute('role','button');
   card.setAttribute('aria-keyshortcuts','Alt+Shift+L');
-  card.title='悬浮歌词 · Alt + Shift + L 切换，Esc 返回原预设';
+  card.title='悬浮歌词 · Alt + Shift + L 切换';
   card.innerHTML=`
     <div class="pc-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"
       stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
@@ -266,7 +261,8 @@
     body.flowlyrics-on #bottom-bar.visible:not(.soft-hidden),body.flowlyrics-on #top-right .icon-btn,
     body.flowlyrics-on #bottom-handle,body.flowlyrics-on .desktop-window-controls button,
     body.flowlyrics-on #fx-fab,body.flowlyrics-on #playlist-panel.peek{background-color:rgba(32,46,48,.82)!important}
-    body.flowlyrics-on #canvas-container{opacity:0!important}
+    body.flowlyrics-home #flowlyrics-stage{z-index:1!important}
+    body.flowlyrics-home #canvas-container,body.flowlyrics-on #canvas-container{opacity:0!important}
   `;
   document.head.append(style);
   // MR reserves numeric IDs for its shaders. Keep the underlying preset intact
@@ -295,21 +291,25 @@
       if(!e.repeat)card.click();
     }
   });
-  function visible(show){
-    if(canvas.hidden===!show && canvas.style.display===(show?'block':'none'))return;
-    canvas.hidden=!show;
-    canvas.style.display=show?'block':'none';
-    document.body.classList.toggle('flowlyrics-on',show);
+  let view='initial';
+  function visible(next){
+    if(view===next)return;
+    view=next;
+    canvas.hidden=!next;
+    canvas.style.display=next?'block':'none';
+    document.body.classList.toggle('flowlyrics-on',next==='player');
+    document.body.classList.toggle('flowlyrics-home',next==='home');
     previous=undefined;
   }
   function selectMode(on){
+    if(on&&pending===undefined)pending=requestAnimationFrame(frame);
     enabled=on;failed=false;
-    syncGrid();refresh();
+    syncGrid();update();
   }
   // Let MR own the edge detection and panel timers. Only help when the bar is
   // completely hidden and its usual narrow hover target cannot be reached.
   window.addEventListener('mousemove',e=>{
-    if(e.clientY<innerHeight-22||!window.audio||!window.playQueue?.[window.currentIdx]||
+    if(view!=='player'||e.clientY<innerHeight-22||!window.audio||!window.playQueue?.[window.currentIdx]||
       document.body.matches('.splash-active,.empty-home-active,.home-wallpaper-preview')||
       document.querySelector('#playlist-panel.peek,#fx-panel.peek')||
       window.isBottomControlsSuppressedForShelf?.())return;
@@ -317,23 +317,40 @@
       window.revealBottomControls?.(900);
   },{passive:true});
   window.addEventListener('keydown',e=>{
-    if(e.defaultPrevented||e.isComposing||window.isTypingTarget?.(e.target)||
+    if(e.code!=='KeyL'||!e.altKey||!e.shiftKey||e.ctrlKey||e.metaKey||
+        e.defaultPrevented||e.isComposing||window.isTypingTarget?.(e.target)||
         document.querySelector('[role="dialog"][aria-modal="true"]:not([aria-hidden=true]).show, [id$="-modal"].show,dialog[open]'))return;
-    const shortcut=e.altKey&&e.shiftKey&&e.code==='KeyL'&&!e.ctrlKey&&!e.metaKey;
-    const escape=!canvas.hidden&&(e.key==='Escape'||e.code==='Escape')&&
-      !e.altKey&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey;
-    if(!shortcut&&!escape)return;
-    if(escape&&(window.immersiveMode||window.miniQueueOpen||document.querySelector('#fx-panel.peek,#fx-panel.show,#playlist-panel.show,#search-results.show')))return;
     e.preventDefault();e.stopImmediatePropagation();
     if(!e.repeat)selectMode(!enabled);
   },true);
+  // The dashboard owns all foreground content. Cache the paper and ink until resize.
+  function home(){
+    visible('home');
+    if(!resize()&&previous==='home')return;
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
+    ctx.strokeStyle=ink;ctx.lineWidth=scale*.75;ctx.globalAlpha=.42;
+    ctx.beginPath();
+    ctx.moveTo(0,height*.29);
+    ctx.bezierCurveTo(width*.22,-height*.32,width*.54,height*1.32,width*.79,height*.91);
+    ctx.bezierCurveTo(width*.88,height*.78,width*.93,height*.8,width,height*.46);
+    ctx.stroke();
+    for(const r of [12,21,36]){
+      ctx.beginPath();ctx.globalAlpha=4/r;ctx.lineWidth=scale*.55;
+      ctx.arc(width*.79,height*.91,r*scale,0,pi*2);ctx.stroke();
+    }
+    previous='home';
+  }
   function refresh(){
-    if(!enabled||failed||document.hidden||!window.audio||
-       document.body.matches('.splash-active,.empty-home-active,.home-wallpaper-preview')||
-       window.shelfPinnedOpen||window.shelfManager?.hasOpenContent?.()){
+    if(!enabled||failed||document.hidden||document.body.matches('.splash-active')){
+      visible(false);return;
+    }
+    if(document.body.matches('.empty-home-active,.home-wallpaper-preview'))return home();
+    if(window.shelfPinnedOpen||window.shelfManager?.hasOpenContent?.()){
       visible(false);return;
     }
     const a=window.audio;
+    if(!a){visible(false);return;}
     const song=window.playQueue?.[window.currentIdx];
     if(!song||!(a.currentSrc||a.src||a.srcObject)||a.error){visible(false);return;}
     const lyrics=window.lyricsLines||[];
@@ -345,17 +362,23 @@
       source=lyrics;length=lyrics.length;track=song;media=a;
       token=window.trackSwitchToken;duration=seconds;previous=undefined;
     }
-    visible(true);
+    visible('player');
     const time=window.getAdjustedLyricPlaybackTime?.(a.currentTime)??a.currentTime;
     if(!resize() && previous===time)return;
     draw(score,time,window.analyser?window.timeDomainData:null);
     previous=time;
   }
-  function frame(){
+  function update(){
     try{refresh();}catch(error){
       failed=true;visible(false);console.error('FlowLyrics',error);
     }
-    requestAnimationFrame(frame);
   }
-  syncGrid();frame();
+  let pending;
+  function frame(){
+    pending=undefined;
+    if(!enabled||failed)return;
+    update();
+    if(!failed)pending=requestAnimationFrame(frame);
+  }
+  syncGrid();visible(false);
 })();

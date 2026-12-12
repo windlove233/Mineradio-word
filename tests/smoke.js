@@ -48,6 +48,18 @@
    };
    const esc=()=>document.body.dispatchEvent(new KeyboardEvent('keydown',
      {bubbles:true,cancelable:true,key:'Escape',code:'Escape'}));
+   homeForcedOpen=true;updateEmptyHomeVisibility();await tick();
+   const diyBefore=diyPlayerMode, presetBefore=fx.preset;
+   mode.click();await tick();
+   const home=el('empty-home');
+   check(!stage.hidden&&document.body.classList.contains('flowlyrics-home')&&
+     +getComputedStyle(stage).zIndex < +getComputedStyle(home).zIndex&&
+     getComputedStyle(stage).pointerEvents==='none'&&reachable(home),'home artwork below interactive dashboard');
+   const pixel=stage.getContext('2d').getImageData(4,4,1,1).data;
+   check(pixel[0]>210&&pixel[0]>pixel[2]&&fx.preset===presetBefore&&diyPlayerMode===diyBefore,'warm background without changing native settings');
+   grid.querySelector('.preset-card').click();await tick();
+   check(stage.hidden&&!document.body.classList.contains('flowlyrics-home'),'restore original dashboard');
+   homeForcedOpen=false;updateEmptyHomeVisibility();
    const [song,second]=['River','Cloud'].map(name=>
      localSongFromAudioFile(new File([buffer],name+'.wav',{type:'audio/wav'})));
    check(importLocalAudioSongs([song,second]),'MR local import');
@@ -60,7 +72,7 @@
    el('local-beat-later-btn').click();
    check(!el('flowlyrics-mode')&&!el('flowlyrics-exit')&&!el('flowlyrics-toggle'),'no independent buttons');
    check(mode.parentNode===grid&&grid.children[1]===mode,'native preset grid');
-   check(diyPlayerMode,'native DIY layout on fresh profile');
+   if(!diyPlayerMode){el('diy-mode-btn').click();await tick();}
    el('diy-mode-btn').click();await tick();
    check(!diyPlayerMode&&getComputedStyle(el('fx-fab')).display==='none','native simple layout');
    el('diy-mode-btn').click();await tick();
@@ -89,8 +101,7 @@
    check(mode.classList.contains('active')&&grid.querySelectorAll('.active').length===1,'native highlight refresh');
    await leaveLab();
    esc();await tick();
-   check(stage.hidden&&!a.paused,'Esc restores native playback');
-   mode.click();await tick();
+   check(!stage.hidden&&mode.classList.contains('active'),'Esc leaves floating preset selected');
    window.lyricsLines=parseLyricResponseToOriginalState(song,{
      yrc:'[0,4200](0,850,0)A (850,1000,0)quiet (1850,2350,0)river\n[4200,3600](4200,1800,0)Under (6000,1800,0)stars',
      tlyric:'[00:00.00]静静的河流\n[00:04.20]星光之下'
@@ -100,6 +111,10 @@
    check(!stage.hidden&&stage.style.display==='block'&&a.currentTime>0,'auto start');
    a.pause();a.currentTime=3;await tick();
    const first=stage.toDataURL();report.png=first;
+   homeForcedOpen=true;updateEmptyHomeVisibility();await tick();
+   check(document.body.classList.contains('flowlyrics-home')&&stage.toDataURL()!==first,'dashboard hides lyrics');
+   homeForcedOpen=false;updateEmptyHomeVisibility();await tick();
+   check(document.body.classList.contains('flowlyrics-on')&&stage.toDataURL()===first,'return to paused lyrics');
    await tick();check(first===stage.toDataURL(),'pause');
    a.currentTime=6;await tick();check(first!==stage.toDataURL(),'seek forward');
    a.currentTime=3;await tick();check(first===stage.toDataURL(),'seek back');
