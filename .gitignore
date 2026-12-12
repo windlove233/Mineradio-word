@@ -1,0 +1,9 @@
+*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/install.ps1
+!/flowlyrics.js
+!/tests/
+!/tests/*.cjs
+!/tests/*.js
