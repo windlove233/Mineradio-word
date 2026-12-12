@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {frameShot,tipRate,rearLimit,scenes,energy,plan,trail,camera,project}=require('../flowlyrics.js');
+const {nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,trail,camera,project}=require('../flowlyrics.js');
 const rows=[.24,1.43,2,3,4.2,4.32,9,17,25,40].map((t,i)=>({t,text:i%2?'天色很美':'A quiet evening',translation:'译文'}));
 rows[0].words=[{t:.24,d:.88,c0:0,c1:1}];
 const score=plan(rows,'Song','Artist',45);
@@ -79,34 +79,43 @@ for(const [i,v] of sequence.cues.entries()){
    }
  }
 }
-const frame=sequence.frames[0];
-assert.ok(frame&&frame.group.length===5);
+assert.equal(nearestBeat([{time:3.02}],3,.03),3.05);
+assert.equal(nearestBeat([2.5,4],3),3);
+assert.equal(nearestBeat(undefined,3),3);
 assert.equal(gap.frames.length,0);
-for(const [j,v] of frame.group.entries()){
- const c=frameShot(sequence,v.t+.42,496,310);
- assert.equal(c.opacity,1);
- const [x,y]=[[43,-114],[-177,-35],[148,-8],[-55,122],[21,50]][j];
- assert.ok(Math.abs(c.x-x)<=21&&Math.abs(c.y-y)<=8,'camera follows offset words');
-}
-for(const w of [310,496,1102]){
- const c=frameShot(sequence,frame.end-.9,w,310);
- assert.ok(c.pull===1&&c.opacity===1);
- assert.ok(c.zoom*598<w&&c.zoom*418<310);
- assert.equal(c.x,0);assert.equal(c.y,0);
-}
-const at=t=>frameShot(sequence,t,496,310);
-assert.ok(at(frame.start-.34).opacity>.4&&at(frame.start-.34).opacity<.6);
-assert.ok(at(frame.end-.34).opacity>.4&&at(frame.end-.34).opacity<.6);
-let focus=0,previous;
-for(let j=0;j<900;j++){
- const shot=at(frame.start+j/60);
- if(previous){
-   assert.ok(Math.abs(shot.x-previous.x)<8&&Math.abs(shot.y-previous.y)<8);
-   assert.ok(Math.abs(shot.zoom-previous.zoom)<.05);
+assert.equal(sequence.frames[0].group.length,6);
+for(const span of [1.25,1.66,3,4.8]){
+ const song=plan(Array.from({length:25},(_,i)=>({t:i*span,text:'Hello',translation:'世界'})),'','',25*span);
+ const frame=song.frames[0];
+ assert.ok(frame.group.length>=5&&frame.group.length<=8);
+ const at=t=>frameShot(song,t,496,310);
+ assert.ok(at(frame.start-.34).opacity>.4&&at(frame.start-.34).opacity<.6);
+ let focus=0,previous;
+ for(let t=frame.start;t<frame.end;t+=1/60){
+   const shot=at(t);
+   assert.ok(Math.abs(shot.layers.reduce((a,b)=>a+b.weight,0)-1)<1e-6);
+   for(const layer of shot.layers){
+     const old=previous?.layers.find(a=>a.j===layer.j);
+     if(!old)continue;
+     assert.ok(Math.hypot(layer.x-old.x,layer.y-old.y)<.55,'only micro movement');
+     assert.ok(Math.abs(layer.zoom-old.zoom)<.006,'gentle changes of scale');
+   }
+   focus=Math.max(shot.focus,focus);previous=shot;
  }
- focus=Math.max(shot.focus,focus);previous=shot;
+ assert.ok(focus>.98);
+ for(const cue of frame.group.slice(1)){
+   const held=t=>at(t).layers[0];
+   assert.equal(held(cue.t-.44).clock,held(cue.t-.18).clock);
+   assert.equal(held(cue.t-.44).x,held(cue.t-.18).x);
+ }
+ for(const w of [310,496,1102]){
+   const c=frameShot(song,frame.end-span*.13,w,310);
+   assert.equal(c.pull,1);
+   assert.ok(c.zoom*606<w&&c.zoom*400<310);
+   assert.equal(c.layers[0].slot,4);
+   assert.equal(c.x,0);assert.equal(c.y,0);
+ }
 }
-assert.ok(focus>.8);
 const frozen=trail(score.cues,1.73);
 const pose=camera(score,2.6);
 camera(score,24);

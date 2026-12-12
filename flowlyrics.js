@@ -114,8 +114,8 @@
       v.y=pair?prev.y+Math.max(62,(prev.height+v.height)*.5+21):
         baseline+64*sin(i*1.94)+25*sin(i*.733);
       v.z=v.memory?500+14*cos(i*1.73):490+65*cos(i*1.73);
-      v.arrive=v.t+Math.min(.18,span*.15);
-      v.depart=v.t+span-Math.min(phase===6?.96:1.35,span*(v.memory?.47:.41));
+      v.arrive=v.t+Math.min(.32,span*.19);
+      v.depart=v.t+span-Math.min(v.words.length?1.35:1.85,span*(v.memory?.51:.49));
     });
     // Each segment has an approach and a glide. Bounded tangents prevent overshoot.
     const keys=[];
@@ -140,14 +140,20 @@
       const [a,u,m]=keys[lo],[b,v,n]=keys[hi],p=(t-a)/(b-a);
       return mix(u,v,smooth(p))+(b-a)*p*(1-p)*((1-p)*m-p*n);
     }
-    // Four adjacent lines build a frame. The fifth is its central refrain.
+    // Shorter phrases can share a shot. Only the last five remain in the wide view.
     // Skip record cards and rapid fragments that would make the pan frantic.
     const frames=[];
     for(let start=Math.min(7,Math.max(0,count-6));start+4<count;start++){
       const group=cues.slice(start,start+5);
+      while(group.length<8&&start+group.length<count-1&&
+            group.at(-1).t+group.at(-1).span-group[0].t<17){
+        const next=cues[start+group.length];
+        if(next.cover||next.span<1.18)break;
+        group.push(next);
+      }
       if(group.some(v=>v.cover||v.span<1.18))continue;
       // Leave enough time for the wide composition before the final fade.
-      if(start+5===count&&duration&&group[4].span<Math.min(1.5,duration*.08)+1)continue;
+      if(start+group.length===count&&duration&&group.at(-1).span<Math.min(1.5,duration*.08)+1)continue;
       group.forEach(v=>{
         v.framed=true;
         v.style=memoryFaces;
@@ -155,7 +161,7 @@
         v.sub=layout(v.translation,[],v.t,v.span,true,v.style);
         v.height=v.main.height+(v.translation?v.sub.height+v.gap:0);
       });
-      frames.push({group,start:group[0].t,end:group[4].t+group[4].span});
+      frames.push({group,start:group[0].t,end:group.at(-1).t+group.at(-1).span});
       start+=23;
     }
     return {cues,position,duration,frames};
@@ -226,9 +232,9 @@
     // Ease the horizontal offset back to zero before reversing direction.
     const bias=album*(1-smooth((u%12-5.4)/.6));
     p.x-=dir*42*bias;
-    p.z-=mix(421+27*cos(u*3.5+t*.56),536,album);
-    p.y+=mix(6*sin(t*.64)+10*sin(u*Math.PI*2),-46,album);
-    if(solo)p.x+=13*sin(t*.21);
+    p.z-=mix(438+12*cos(u*2.1+t*.32),528,album);
+    p.y+=mix(2.4*sin(t*.42)+3*sin(u*Math.PI*2),-46,album);
+    if(solo)p.x+=7*sin(t*.17);
     if(score.duration>0)p.x+=score.cues.at(-1).dir*32*smooth(1-(score.duration-t)/2.2);
     p.roll=0;
     p.u=u;p.palette=palette;p.album=album;
@@ -275,8 +281,10 @@
     // A reversed shot can leave by either side or above the frame.
     let u=cam.u-3.8-w/258;
     while(u>-2*w/258-3){
-      const p=project(cam,trail(cues,u));
-      if(Math.abs(p.x)>w/2+90||Math.abs(p.y)>h/2+100)break;
+      if([false,true].every(grey=>{
+        const p=project(cam,trail(cues,u,grey));
+        return Math.abs(p.x)>w/2+90||Math.abs(p.y)>h*.515+90;
+      }))break;
       u-=1;
     }
     return u;
@@ -289,7 +297,7 @@
   }
   const stops=[[43,-114],[-177,-35],[148,-8],[-55,122],[21,50]];
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   if(document.getElementById('flowlyrics-stage'))return;
@@ -310,6 +318,8 @@
   let width,height,scale,paper;
   const diffusion=document.createElement('canvas');
   const soft=diffusion.getContext('2d');
+  const channels=document.createElement('canvas');
+  const rgb=channels.getContext('2d');
   const fog=document.createElement('canvas');
   fog.width=96;fog.height=64;
   const grain=fog.getContext('2d');
@@ -325,6 +335,8 @@
     if(w===width && h===height)return false;
     canvas.width=width=w;canvas.height=height=h;
     scale=Math.min(w,h)/310;
+    channels.width=Math.min(w,1440);
+    channels.height=Math.max(1,Math.round(h*channels.width/w));
     diffusion.width=Math.max(1,Math.round(w/Math.max(3,scale*2.8)));
     diffusion.height=Math.max(1,Math.round(h/Math.max(3,scale*2.8)));
     paper=document.createElement('canvas');
@@ -502,45 +514,75 @@
     }
   }
 
-  // Cross the page from one margin to the next before pulling back.
-
-  const bars=[[-299,-160,286,-160],[-255,-202,-255,193],[255,-188,255,209],[-292,160,296,160]];
-  function frameShot(score,t,w,h){
+  const bars=[[-298,-166,166,-166],[-264,-192,-264,79],[273,-113,273,200],[-204,162,303,162]];
+  function nearestBeat(beats,target,offset=0){
+    if(!beats?.length)return target;
+    const at=i=>(typeof beats[i]==='number'?beats[i]:beats[i]?.time)+offset;
+    let lo=0,hi=beats.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>1;
+      if(at(mid)<target)lo=mid+1;else hi=mid;
+    }
+    const a=at(lo-1),b=at(lo);
+    const near=lo===0?b:lo===beats.length||target-a<b-target?a:b;
+    return Math.abs(near-target)<.125?near:target;
+  }
+  function frameShot(score,t,w,h,beats,offset=0){
     const scene=score.frames.find(f=>t>=f.start-.68&&t<f.end);
     if(!scene)return null;
-    const {group,start,end}=scene,last=group[4];
+    const {group,start,end}=scene,last=group.at(-1),extra=group.length-5;
     const enter=start===0?1:smooth((t-start+.68)/.66);
     const exit=last===score.cues.at(-1)?0:smooth(1-(end-t)/Math.min(.68,last.span*.26));
     const opacity=enter*(1-exit);
-    let [x,y]=stops[0],zoom=1.6,focus=0;
-    for(let i=1;i<5;i++){
-      const duration=Math.min(1.36,group[i-1].span*.57);
-      const q=smooth((t-group[i].t+duration*.81)/duration);
-      const motion=sin(Math.PI*q);
-      x=mix(x,stops[i][0],q);y=mix(y,stops[i][1],q);
-      zoom=mix(zoom,[1.6,1.39,1.29,1.46,1.28][i],q)-.43*motion;
-      focus=Math.max(focus,motion*(i===1?.84:.46));
+    // Hold the outgoing view still. Dissolve between local views instead
+    // of sweeping the camera across the entire page once per lyric.
+    const layers=[];
+    let focus=0;
+    for(let j=0;j<group.length;j++){
+      const v=group[j],slot=Math.max(0,j-extra);
+      const beat=nearestBeat(beats,v.t,offset);
+      const next=group[j+1]?nearestBeat(beats,group[j+1].t,offset):end;
+      const ramp=at=>smooth((t-at+.47)/.72);
+      const weight=(j?ramp(beat):1)*(j===group.length-1?1:1-ramp(next));
+      if(weight<=0)continue;
+      const still=next-Math.min(.66,v.span*.48);
+      const clock=Math.min(t,still);
+      const q=smooth((clock-beat)/Math.max(.3,still-beat));
+      const wide=Math.min(w/640,h/448);
+      const pull=slot===4?smooth((t-beat+.12)/Math.max(.75,v.span*.78)):0;
+      const dir=j%2?-1:1;
+      const [cx,cy]=stops[slot];
+      const x=slot===4?8*(1-pull):cx+dir*(q-.5)*8+(j<extra?dir*35:0);
+      const y=slot===4?13*(1-pull):cy+(q-.5)*4+(j<extra?dir*24:0);
+      const zoom=slot===4?wide*(1+.18*(1-pull)):
+        [1.22,1.14,1.18,1.16][slot]*(1+dir*.036*(q-.5));
+      layers.push({j,slot,x,y,zoom,pull,clock,weight});
+      focus=Math.max(focus,4*weight*(1-weight));
     }
-    const pull=smooth(((t-last.t)/last.span-.14)/.42);
-    const drift=sin((t-start)*1.58);
-    x=mix(x+21*drift,0,pull);
-    y=mix(y+8*cos((t-start)*1.46),0,pull);
-    zoom=mix(zoom+.06*drift,Math.min(w/601,h/450),pull);
-    return {group,x,y,zoom,pull,opacity,focus};
+    const center=key=>layers.reduce((n,a)=>n+a[key]*a.weight,0);
+    return {group,layers,time:t,x:center('x'),y:center('y'),zoom:center('zoom'),pull:center('pull'),opacity,focus};
   }
-  function drawFrame(shot,t){
-    const {group,x,y,zoom,pull,opacity}=shot;
+  function drawFrame(shot){
+    for(const layer of shot.layers)drawPlate(shot,layer);
+  }
+  function drawPlate(shot,layer){
+    const {group}=shot,extra=group.length-5;
+    const {x,y,zoom,pull,clock:t,weight,slot}=layer;
+    const opacity=shot.opacity*weight;
     ctx.save();ctx.scale(zoom,zoom);ctx.translate(-x,-y);
     ctx.lineCap='butt';ctx.strokeStyle='#222128';
     for(const [i,[ax,ay,bx,by]] of bars.entries()){
-      const v=group[i],q=smooth((t-v.t+.48)/.51);
-      if(q>0)stroke([{x:ax,y:ay},{x:mix(ax,bx,q),y:mix(ay,by,q)}],opacity*(.72+.17*q),2.24);
+      if(i>slot)break;
+      const v=group[i?i+extra:0],q=smooth((t-v.t+.44)/.78);
+      if(q>0)stroke([{x:ax,y:ay},{x:mix(ax,bx,q),y:mix(ay,by,q)}],opacity*(.72+.17*q),[2.1,2.7,1.85,2.36][i]);
     }
-    for(const [i,v] of group.entries()){
-      const age=t-v.t;
+    const first=layer.j<extra?layer.j:extra;
+    for(let j=first;j<=layer.j;j++){
+      const i=Math.max(0,j-extra),v=group[j];
+      const age=shot.time-v.t;
       if(age<-.32)continue;
       const fade=smooth((age/v.span-.55)/.47);
-      const light=i===4?1:mix(1-.60*fade,.81,pull);
+      const light=i===4?1:mix(j===layer.j?1-.22*fade:.35,.81,pull);
       const alpha=opacity*light*smooth((age+.055)/.25);
       const [cx,cy]=stops[i];
       const extent=Math.max(1,...[v.main,v.sub].map(row=>row.glyphs.reduce((r,g)=>Math.max(r,2*Math.abs(g.x)+g.font*g.w),0)));
@@ -548,10 +590,10 @@
       const block=v.main.height+(v.translation?v.sub.height+2:0);
       const size=Math.min(i===4?1.35:1.14,limit/extent,[73,80,52,55,53][i]/block);
       ctx.save();ctx.translate(cx,cy);ctx.scale(size,size);
-      if(i<4&&age<v.span){
+      if(i<4&&j===layer.j&&age<v.span){
         const vertical=i===0;
         const beat=v.span*.16;
-        const away=1-smooth((age/v.span-.62)/.25);
+        const away=1-smooth((age/v.span-.42)/.24);
         ctx.fillStyle='#151318';
         for(let n=0;n<4;n++){
           const onset=v.words[n]?v.words[n].t-v.t:n*beat;
@@ -569,15 +611,15 @@
     ctx.restore();
   }
   function framePaper(shot,t){
-    const phase=smooth((t-shot.group[0].t)/(shot.group[2].t-shot.group[0].t));
-    const cx=width*(.5-.07*shot.x/180),cy=height*(.51-.06*shot.y/110);
+    const phase=smooth((t-shot.group[0].t)/(shot.group.at(-3).t-shot.group[0].t));
+    const cx=width*(.5-.013*shot.x/180),cy=height*(.51-.012*shot.y/110);
     const glow=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.hypot(width,height)*.62);
     glow.addColorStop(0,'#fffefe');
     glow.addColorStop(.51,'rgb('+Math.round(236+18*phase)+',230,'+Math.round(231+4*phase)+')');
     glow.addColorStop(1,'#a5a1a6');
     ctx.globalAlpha=shot.opacity;ctx.fillStyle=glow;ctx.fillRect(0,0,width,height);
     ctx.globalAlpha=shot.opacity*.37;
-    ctx.drawImage(fog,-width*.09-shot.x*scale*.045,-height*.09-shot.y*scale*.06,width*1.18,height*1.18);
+    ctx.drawImage(fog,-width*.09-shot.x*scale*.009,-height*.09-shot.y*scale*.009,width*1.18,height*1.18);
   }
   function transition(shot,cam){
     const blend=shot?4*shot.opacity*(1-shot.opacity):0;
@@ -585,7 +627,8 @@
     const cross=4*memory*(1-memory)*(1-(shot?.opacity||0));
     const blue=cam.palette.blue;
     const paperEdge=cam.palette.paper*blue*4*(1-(shot?.opacity||0));
-    const power=Math.max(blend,shot?.focus||0,cross*.53,paperEdge*.42);
+    const split=shot?.focus||0;
+    const power=Math.max(blend*.7,split*.36,cross*.42,paperEdge*.37);
     if(power<.015)return;
     // One small diffusion buffer for lettering and strokes together.
     soft.imageSmoothingQuality='high';
@@ -595,7 +638,22 @@
     ctx.filter='blur('+Math.max(.5,power*scale*1.42)+'px)';
     ctx.drawImage(diffusion,0,0,width,height);
     ctx.filter='none';
-    ctx.globalAlpha=Math.max(blend*.78,cross*.29,paperEdge*.24);
+    if(split>.02){
+      // A narrow red/cyan fringe on ink only. Keep the paper luminance intact.
+      const d=Math.min(1.6,scale*.54)*split;
+      for(const sign of [-1,1]){
+        rgb.drawImage(canvas,0,0,channels.width,channels.height);
+        rgb.globalCompositeOperation='lighten';
+        rgb.fillStyle=sign===1?'#ff0000':'#00ffff';
+        rgb.fillRect(0,0,channels.width,channels.height);
+        rgb.globalCompositeOperation='source-over';
+        ctx.globalCompositeOperation='darken';ctx.globalAlpha=.38*split;
+        ctx.drawImage(channels,sign*d,0,width,height);
+      }
+      ctx.globalCompositeOperation='source-over';
+      ctx.globalAlpha=.13*split;ctx.drawImage(fog,0,0,width,height);
+    }
+    ctx.globalAlpha=Math.max(blend*.40,cross*.18,paperEdge*.16);
     ctx.fillStyle='#fffdfb';ctx.fillRect(0,0,width,height);
     ctx.restore();
   }
@@ -616,7 +674,9 @@
       ctx.fillStyle='#554651';ctx.globalAlpha=.034*memory;
       for(let y=sin(13*t)*.72;y<height;y+=4)ctx.fillRect(0,y,width,1);
     }
-    const shot=frameShot(score,t,width/scale,height/scale);
+    const map=window.djMode?.active&&window.currentDjBeatMap||window.currentBeatMap;
+    const beats=map?.cameraBeats?.length?map.cameraBeats:map?.beats?.length?map.beats:map?.kicks;
+    const shot=frameShot(score,t,width/scale,height/scale,beats,t-rawTime);
     if(shot)framePaper(shot,t);
     ctx.setTransform(scale,0,0,scale,width/2,height*.485);
     ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineCap=ctx.lineJoin='round';
@@ -633,7 +693,7 @@
       }
       ctx.restore();
     }
-    if(shot)drawFrame(shot,t);
+    if(shot)drawFrame(shot);
     const wave=[];
     for(let j=0;j<=96;j++){
       let peak=0;

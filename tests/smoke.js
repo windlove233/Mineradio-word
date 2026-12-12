@@ -190,7 +190,7 @@
    window.lyricsLines=['All these years','We were young','The road ahead','A quiet Sunday','A letter in my hand','I hear you calling','Take me home','To the river','We meet again','Before dawn','Where we began','Goodnight'].map((text,i)=>({
      t:i*1.66,text,translation:['那些年','我们还年轻','前方的路','安静的星期天','手中的信','我听见你的呼唤','带我回家','去河边','我们再相逢','天亮之前','故事开始的地方','晚安'][i]
    }));
-   const samples=[1,4.5,5.9,6.98,8.25,9.55,10.8,12.6,14.2,15.8,16.88,17.68,18.8,19.28,19.98];
+   const samples=[1,4.5,5.9,6.98,8.25,9.55,10.8,12.6,14.2,15.8,16.88,17.81,18.8,19.28,19.98];
    let memoryFrame,wideFrame;
    for(const [i,time] of samples.entries()){
      audio.currentTime=time;await tick();
@@ -198,8 +198,8 @@
      if(i===5)memoryFrame=stage.toDataURL();
      if(i===11){
        wideFrame=stage.toDataURL();
-       const c=stage.getContext('2d'),k=Math.min(stage.width/601,stage.height/450);
-       for(const [x,y] of [[0,-160],[255,0],[0,160],[-255,0]]){
+       const c=stage.getContext('2d'),k=Math.min(stage.width/640,stage.height/448);
+       for(const [x,y] of [[0,-166],[273,0],[0,162],[-264,0]]){
          const data=c.getImageData(Math.round(stage.width/2+x*k)-2,Math.round(stage.height*.485+y*k)-2,5,5).data;
          check(data.some((n,i)=>i%4===0&&n<145),'frame edge '+x+','+y);
        }
