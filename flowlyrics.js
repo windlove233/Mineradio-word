@@ -88,7 +88,7 @@
         :line.t+clamp(4.8+chars(line.text).length*.095,5.6,8);
       if(next-release>=5){
         const gap=record(release);
-        gap.duet=!!linesByTime[i+1];
+        gap.scope=!!linesByTime[i+1];
         cues.push(gap);
       }
     }
@@ -108,7 +108,7 @@
         v.run=Math.max(...[v.main,v.sub].map(row=>row.glyphs.reduce((n,g)=>Math.max(n,Math.abs(g.x)+g.font*g.w/2),0)))+4;
       }
       v.height=v.main.height+(v.translation ? v.sub.height+v.gap : 0);
-      if(v.duet)v.height=0;
+      if(v.scope)v.height=0;
       else if(v.cover){
         v.discSpace=v.solo&&v.height<69?108:72;
         v.height+=v.discSpace;
@@ -196,7 +196,7 @@
         pt(bar[2]+x-stops[slot][0],bar[3]+y-stops[slot][1])]:null;
       v.plane={...pt(x,y),size:v.fit*unit,slot,unit,ends};
     });
-    return {cues,position,duration,frames,duets:cues.filter(v=>v.duet)};
+    return {cues,position,duration,frames,scopes:cues.filter(v=>v.scope)};
   }
   function scenes(u){
     const phase=((u%12)+12)%12;
@@ -327,11 +327,11 @@
     for(const n of bins)sum+=(n-128)**2;
     return Math.tanh(Math.sqrt(sum/bins.length)/44);
   }
-  // Instrumental tracks keep a short title card before the tips take over.
-  function duetAt(score,t){
+  // Keep the scope uninterrupted on instrumental tracks.
+  function scopeAt(score,t){
     const solo=score.cues[0];
-    if(solo.solo&&t>2.7)return {cue:solo,age:t-3.5,mix:smooth((t-2.7)/1.6)};
-    const cue=score.duets.find(v=>t>v.t-.85&&t<v.t+v.span);
+    if(solo.solo)return {cue:solo,mix:1};
+    const cue=score.scopes.find(v=>t>v.t-.85&&t<v.t+v.span);
     if(!cue)return null;
     const age=t-cue.t,left=cue.span-age;
     return {cue,age,mix:smooth((age+.85)/1.43)*smooth(left/1.62)};
@@ -353,48 +353,42 @@
     const n=hi<beats.length-1?2*span/(at(hi+1)-at(lo)):1;
     return lo+smooth(p)+p*(1-p)*((1-p)*m-p*n);
   }
-  function timbre(bins){
-    if(!bins?.length)return [0,0];
-    let low=0,bass=0,detail=0;
-    for(const sample of bins){
-      const v=sample-128;
-      low+=.047*(v-low);
-      bass+=low*low;detail+=(v-low)**2;
+  // Forward/backward filters split the signal without shifting peaks in time.
+  // The three residuals sum back to the original waveform.
+  function scopeBands(bins,rate=48000){
+    const input=Float32Array.from(bins||[],v=>v-128);
+    function lowpass(hz){
+      const a=1-Math.exp(-2*Math.PI*hz/rate);
+      const y=input.slice();
+      for(let i=1;i<y.length;i++)y[i]=mix(y[i-1],y[i],a);
+      for(let i=y.length-2;i>=0;i--)y[i]=mix(y[i+1],y[i],a);
+      return y;
     }
-    return [Math.tanh(Math.sqrt(bass/bins.length)/33),Math.tanh(Math.sqrt(detail/bins.length)/37)];
+    const low=lowpass(180),body=lowpass(2100);
+    return [low,body.map((v,i)=>v-low[i]),input.map((v,i)=>v-body[i])];
   }
-  // A 16-beat phrase in world space. Each knot stores beat, x, y and
-  // velocity per beat. Both ends of the circular passage share a tangent.
-  const choreography=[false,true].map(grey=>{
-    const r=grey?36:54,side=grey?-1:1,center=grey?2:-4;
-    const tangent=r*Math.PI/2,y=center+side*r;
-    return [
-      [0,0,-42*side,62,0],
-      [2,126,14*side,66,49*side],
-      [3.5,228,63*side,66,0],
-      [5,336,y,tangent,0],
-      [9,336,y,tangent,0],
-      [10.8,466,-64*side,59,0],
-      [12,535,-12*side,66,85*side],
-      [13,603,49*side,58,0],
-      [14.45,680,0,54,-61*side],
-      [16,768,-42*side,62,0]
-    ];
-  });
-  function strand(beat,grey){
-    const time=beat-(grey?.38:0),cycle=floor(time/16),b=time-cycle*16;
-    const knots=choreography[+grey],base=768*cycle;
-    if(b>=5&&b<=9){
-      const theta=(b-5)*Math.PI/2,r=grey?36:54;
-      return {x:base+336+r*sin(theta),y:grey?2-r*cos(theta):-4+r*cos(theta)};
+  // Each trace has its own time base and rising-edge trigger. A little drift
+  // keeps the treble moving while the bass remains easy to follow.
+  function scopeSweep(samples,band,t){
+    const n=480,out=new Float32Array(n+1),length=samples.length;
+    if(length<4)return {out,level:0};
+    let power=0;
+    for(const x of samples)power+=x*x;
+    const rms=Math.sqrt(power/length);
+    const level=Math.tanh(rms/[22,15,6][band]);
+    const span=Math.min(length*.79,[870,565,154][band]);
+    const margin=length-span-1;
+    let start=floor(margin*.12);
+    for(let i=start+1;i<margin*.86;i++){
+      if(samples[i-1]<=0&&samples[i]>0){start=i;break;}
     }
-    const i=knots.findIndex(k=>k[0]>b);
-    const a=knots[i-1],z=knots[i],d=z[0]-a[0],p=(b-a[0])/d;
-    const axis=k=>mix(a[k],z[k],smooth(p))+d*p*(1-p)*((1-p)*a[k+2]-p*z[k+2]);
-    return {x:base+axis(1),y:axis(2)};
-  }
-  function duetView(beat,w){
-    return {x:48*beat,y:0,k:Math.min(1,w/430)};
+    start+=Math.min(margin*.08,6)*sin(t*1.42+band*2);
+    for(let j=0;j<=n;j++){
+      const x=clamp(start+span*j/n,0,length-1.001),i=floor(x);
+      const v=mix(samples[i],samples[i+1],x-i);
+      out[j]=Math.tanh(v/(1.7*rms+2));
+    }
+    return {out,level};
   }
   // Follow sung phrases, including any lead-in before the final five.
   const order=[1,0,2,3]; // left, top, right, bottom
@@ -470,7 +464,7 @@
   }
   const lyricTime=(raw,offset=0)=>Math.max(0,raw+offset-.1);
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={duetAt,danceBeat,timbre,strand,duetView,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   if(document.getElementById('flowlyrics-stage'))return;
@@ -582,43 +576,71 @@
       }
       ctx.strokeStyle=ink;
     }
-    let trace;
-    function drawDuet(part,raw,bins,beats,opacity){
-      const w=width/scale,beat=danceBeat(beats,raw),camera=duetView(beat,w);
-      const levels=timbre(bins),dt=raw-trace?.raw;
-      if(!trace||trace.cue!==part.cue||!(dt>0&&dt<.25)||!bins){
-        trace={cue:part.cue,lift:levels.slice()};
-      }else{
-        for(let j=0;j<2;j++)trace.lift[j]=mix(trace.lift[j],levels[j],1-Math.exp(-dt*8));
-      }
-      trace.raw=raw;
-      // Sample at fixed beat intervals, so neither old ink nor the tail
-      // moves relative to the world when the tempo or audio level changes.
-      const grid=48,first=floor((beat-(w*.64/camera.k+180)/48)*grid);
+    let trace,filmGrain;
+    function film(t,alpha){
       ctx.save();
-      ctx.translate(w*.12,0);
-      ctx.scale(camera.k,camera.k);
-      ctx.translate(-camera.x,0);
-      for(const grey of [true,false]){
-        const j=+grey,path=[];
-        for(let i=first;i<beat*grid;i++)path.push(strand(i/grid,grey));
-        const tip=strand(beat,grey);
-        path.push(tip);
-        const color=grey?'#747883':'#182129';
-        const weight=grey?1.06:1.38;
-        ctx.strokeStyle=color;
-        stroke(path,opacity*(grey?.69:.94),weight);
-        // Ink pools gently at the moving nib. No detached dot or marker.
-        const radius=grey?24:31;
-        const brush=ctx.createRadialGradient(tip.x,tip.y,0,tip.x,tip.y,radius);
-        brush.addColorStop(0,color);brush.addColorStop(.35,color+'a8');brush.addColorStop(1,color+'00');
-        ctx.strokeStyle=brush;
-        stroke(path.slice(-28),opacity,weight*2.3);
-        ctx.fillStyle=color;ctx.globalAlpha=opacity;
-        ctx.beginPath();ctx.arc(tip.x,tip.y,weight*(1.65+.6*trace.lift[j]),0,2*pi);ctx.fill();
+      ctx.setTransform(1,0,0,1,0,0);
+      const x=width*(.47+.07*sin(t*.27)),y=height*.52;
+      const shade=ctx.createRadialGradient(x,y,0,x,y,Math.hypot(width,height)*.56);
+      shade.addColorStop(0,'#31332c');shade.addColorStop(.52,'#1c211e');shade.addColorStop(1,'#090909');
+      ctx.globalAlpha=alpha;ctx.fillStyle=shade;ctx.fillRect(0,0,width,height);
+      const light=ctx.createRadialGradient(0,height*.64,0,0,height*.64,width*.66);
+      light.addColorStop(0,'#bb532c');light.addColorStop(1,'#ab492200');
+      ctx.fillStyle=light;ctx.globalAlpha=alpha*(.13+.05*sin(t*.66));ctx.fillRect(0,0,width,height);
+      if(!filmGrain){
+        const tile=document.createElement('canvas');tile.width=tile.height=256;
+        const c=tile.getContext('2d'),pixels=c.createImageData(256,256);
+        let seed=1729;
+        for(let i=0;i<pixels.data.length;i+=4){
+          seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+          pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=seed>>>24;
+          pixels.data[i+3]=255;
+        }
+        c.putImageData(pixels,0,0);filmGrain=ctx.createPattern(tile,'repeat');
+      }
+      const frame=floor(t*24),dx=frame*73%256,dy=frame*137%256;
+      ctx.translate(-dx,-dy);ctx.globalAlpha=.064*alpha;ctx.fillStyle=filmGrain;
+      ctx.fillRect(dx,dy,width,height);
+      ctx.restore();
+    }
+    function drawScope(part,t,bins,beats,alpha,rate){
+      const beat=danceBeat(beats,t),dt=t-trace?.time;
+      const bands=scopeBands(bins,rate).map((samples,b)=>scopeSweep(samples,b,t));
+      const fresh=!trace||trace.cue!==part.cue||!bins||!(dt>0&&dt<.2);
+      if(fresh)trace={cue:part.cue,bands};
+      else bands.forEach(({out,level},b)=>{
+        const old=trace.bands[b],a=1-Math.exp(-dt*[10,14,18][b]);
+        old.level=mix(old.level,level,1-Math.exp(-dt*(level>old.level?18:5)));
+        for(let j=0;j<out.length;j++)old.out[j]=mix(old.out[j],out[j],a);
+      });
+      trace.time=t;
+      const w=width/scale,h=height/scale;
+      const [bass,mid]=trace.bands;
+      const pulse=(.5+.5*cos(2*pi*beat))**3;
+      const swell=1+.13*pulse+.28*bass.level;
+      const colors=['#ffac73','#fff0c6','#92c7c2'];
+      ctx.save();
+      ctx.translate(0,h*.015+.48*sin(t*4.7));
+      ctx.globalCompositeOperation='screen';
+      for(const b of [2,0,1]){
+        const {level,out}=trace.bands[b],points=[];
+        for(let j=0;j<out.length;j++){
+          const u=j/(out.length-1),mask=sin(pi*u)**.66;
+          const arch=sin(2*pi*u-beat*pi/4)*19;
+          const shared=arch-32*bass.out[j]*bass.level-11*mid.out[j]*mid.level;
+          // The outer voices meet and trade sides every four beats.
+          const spread=32*cos(beat*pi/4+1.8*(u-.5));
+          const own=out[j]*[76,59,37][b]*(.35+level);
+          const y=shared+spread*(1-b)-own+sin(4*pi*u-b*1.7-beat*pi/2)*(6+level*5);
+          points.push({x:w*(u-.5)*.95,y:mask*112*Math.tanh(y*swell/112)});
+        }
+        const opacity=alpha*(.58+.33*level+.08*pulse);
+        ctx.strokeStyle=colors[b];
+        stroke(points,opacity*.042,9);
+        stroke(points,opacity*.11,3.2);
+        stroke(points,opacity,[1.07,.89,.66][b]);
       }
       ctx.restore();
-      trace.first=first;trace.frame=frame;
     }
     function drawRecord(v,age,alpha,level){
       // A time-driven miniature record works with local music, without artwork requests.
@@ -884,7 +906,7 @@
       ctx.fillStyle='#fffdfb';ctx.fillRect(0,0,width,height);
       ctx.restore();
     }
-    function draw(score,t,bins,rawTime,beats=playbackBeats()) {
+    function draw(score,t,bins,rawTime,beats=playbackBeats(),rate=window.analyser?.context?.sampleRate||48000) {
       const cam=camera(score,t,width/scale,height/scale);
       ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
       const {memory,blue}=cam.palette;
@@ -907,10 +929,14 @@
       ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineCap=ctx.lineJoin='round';
       ctx.textAlign='center';ctx.textBaseline='middle';
 
-      const duet=duetAt(score,t);
+      const scope=scopeAt(score,t);
       const open=1-(shot?.opacity||0);
-      const flow=open*(1-(duet?.mix||0));
-      if(duet)drawDuet(duet,rawTime,bins,beats,open*duet.mix);
+      const flow=open*(1-(scope?.mix||0));
+      if(scope){
+        const alpha=open*scope.mix;
+        film(rawTime,alpha);
+        drawScope(scope,rawTime,bins,beats,alpha,rate);
+      }
       else trace=null;
       if(flow>0){
         ctx.save();
@@ -918,26 +944,28 @@
         const i=floor(cam.u),level=energy(bins);
         for(let j=Math.max(0,i-3);j<=Math.min(score.cues.length-1,i+2);j++){
           const cue=score.cues[j];
-          if(!cue.framed&&!cue.duet)drawCue(cue,j,cam,t,level,flow);
+          if(!cue.framed&&!cue.scope)drawCue(cue,j,cam,t,level,flow);
         }
         ctx.restore();
       }
       if(shot)drawFrame(shot);
-      const wave=[];
-      for(let j=0;j<=96;j++){
-        let peak=0;
-        if(bins?.length){
-          const end=Math.ceil((j+1)*bins.length/97);
-          for(let b=floor(j*bins.length/97);b<end;b++){
-            const value=bins[b]-128;
-            if(Math.abs(value)>Math.abs(peak))peak=value;
+      if(flow>0){
+        const wave=[];
+        for(let j=0;j<=96;j++){
+          let peak=0;
+          if(bins?.length){
+            const end=Math.ceil((j+1)*bins.length/97);
+            for(let b=floor(j*bins.length/97);b<end;b++){
+              const value=bins[b]-128;
+              if(Math.abs(value)>Math.abs(peak))peak=value;
+            }
           }
+          const envelope=sin(pi*j/96)**.55;
+          wave.push({x:(j-48)*1.39,y:height*.395/scale+envelope*18*Math.tanh(peak/54)});
         }
-        const envelope=sin(pi*j/96)**.55;
-        wave.push({x:(j-48)*1.39,y:height*.395/scale+envelope*18*Math.tanh(peak/54)});
+        stroke(wave,.86*flow,.79);
       }
-      stroke(wave,.86*flow,.79);
-      transition(shot,cam);
+      if(!scope)transition(shot,cam);
       const fade=score.duration>0?smooth(1-(score.duration-rawTime)/Math.min(1.5,score.duration*.08)):0;
       if(fade>0){
         ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=fade;
@@ -1093,7 +1121,7 @@
           await sound.add(chunk);
         }
         for(let k=0;k<bins.length;k++)bins[k]=clamp(128+128*(pcm[0][start+k]||0),0,255);
-        renderer.draw(movie,lyricTime(raw,offset),bins,raw,beats);
+        renderer.draw(movie,lyricTime(raw,offset),bins,raw,beats,sampleRate);
         await video.add(raw,Math.min(1/fps,audio.duration-raw));
         if(i%6===0){
           status.textContent=title+' · '+floor(100*i/frames)+'% · '+ext.toUpperCase();

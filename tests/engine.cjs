@@ -19,38 +19,25 @@ assert.equal(energy(null),0);
 assert.equal(energy([128,128]),0);
 assert.ok(energy([98,158])>energy([118,138]));
 const gap=plan([{t:6,text:'Stay',words:[{t:6,d:11,c0:0,c1:4}]},{t:27,text:'Here'}],'Song','Artist',48);
-const {duetAt,danceBeat,timbre,strand,duetView}=require('../flowlyrics.js');
-assert.deepEqual(gap.duets,[gap.cues[2]]);
-for(const t of [1,16.9,27,41])assert.equal(duetAt(gap,t),null);
-assert.equal(duetAt(gap,22).mix,1);
-assert.ok(duetAt(gap,26).mix<1);
-assert.equal(duetAt(solo,2),null);
-assert.equal(duetAt(solo,50).mix,1);
+const {scopeAt,danceBeat,scopeBands,scopeSweep}=require('../flowlyrics.js');
+assert.deepEqual(gap.scopes,[gap.cues[2]]);
+for(const t of [1,16.9,27,41])assert.equal(scopeAt(gap,t),null);
+assert.equal(scopeAt(gap,22).mix,1);
+assert.ok(scopeAt(gap,26).mix<1);
+assert.equal(scopeAt(solo,2).mix,1);
+assert.equal(scopeAt(solo,50).mix,1);
 assert.equal(danceBeat(undefined,6),10);
 assert.equal(danceBeat([1,1.5,2],1.75),1.5);
 assert.equal(danceBeat([{time:1},{time:2}],1.5),.5);
 const sine=f=>Array.from({length:1024},(_,i)=>128+80*Math.sin(f*i));
-const low=timbre(sine(.01)),high=timbre(sine(.7));
-assert.ok(low[0]>high[0]&&low[1]<high[1]);
-for(const grey of [true,false]){
-  const start=grey?5.38:5;
-  const first=strand(start,grey),last=strand(start+4,grey);
-  assert.ok(Math.hypot(first.x-last.x,first.y-last.y)<1e-6);
-  for(const knot of [0,2,3.5,5,9,10.8,12,13,14.45,16]){
-    const beat=knot+(grey?.38:0),eps=.0001;
-    const a=strand(beat-eps,grey),b=strand(beat,grey),c=strand(beat+eps,grey);
-    assert.ok(Math.hypot(a.x+c.x-2*b.x,a.y+c.y-2*b.y)/eps<.04,'continuous velocity at turns');
-  }
-  for(let t=-1;t<33;t+=.05){
-    const p=strand(t,grey);
-    for(const width of [310,496,820]){
-      const cam=duetView(t,width);
-      const x=width*.12+(p.x-cam.x)*cam.k;
-      assert.ok(Math.abs(p.y-cam.y)<142&&Math.abs(x)<width*.46,'both tips stay in view');
-      const tail=strand(t-(width*.64/cam.k+180)/48,grey);
-      assert.ok(width*.12+(tail.x-cam.x)*cam.k< -width*.5,'tail offscreen');
-    }
-  }
+for(const [b,f] of [.008,.09,.88].entries()){
+ const input=sine(f),bands=scopeBands(input);
+ const levels=bands.map((samples,i)=>scopeSweep(samples,i,1).level);
+ assert.equal(levels.indexOf(Math.max(...levels)),b);
+ for(let i=0;i<input.length;i++)assert.ok(Math.abs(bands.reduce((s,v)=>s+v[i],128)-input[i])<.001);
+}
+for(const bins of [null,[128],new Uint8Array(1024).fill(128)]){
+ scopeBands(bins).forEach((v,i)=>assert.ok(scopeSweep(v,i,0).out.every(x=>x===0)));
 }
 assert.deepEqual(gap.cues.map(v=>v.text),['Song','Stay','Song','Here','Song']);
 assert.ok(gap.cues[1].depart>17,'hold the last syllable until it ends');
