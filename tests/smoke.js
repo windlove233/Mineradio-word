@@ -33,9 +33,19 @@
    const hover=async node=>{
      const r=node.getBoundingClientRect();
      move(r.left+r.width/2,r.top+r.height/2);await wait(350);
-     check(reachable(node),'hover '+node.id);
+     check(reachable(node),'hover '+(node.id||node.dataset.preset));
    };
-   const mode=el('flowlyrics-mode'),exit=el('flowlyrics-exit');
+   const mode=el('flowlyrics-preset'),grid=el('preset-grid');
+   const openLab=async()=>{
+     move(innerWidth-50,innerHeight-50);await wait(420);
+     const fab=el('fx-fab').getBoundingClientRect();
+     move(fab.x+fab.width/2,fab.y+fab.height/2);await wait(620);
+     check(el('fx-panel').classList.contains('peek')&&reachable(el('fx-panel')),'native visual console at right edge');
+   };
+   const leaveLab=async()=>{
+     move(135,innerHeight*.48);await wait(700);
+     check(!el('fx-panel').classList.contains('peek'),'visual console retracts');
+   };
    const esc=()=>document.body.dispatchEvent(new KeyboardEvent('keydown',
      {bubbles:true,cancelable:true,key:'Escape',code:'Escape'}));
    const [song,second]=['River','Cloud'].map(name=>
@@ -44,29 +54,40 @@
    for(let i=0;i<80&&(!window.audio||audio.paused||!audio.currentTime);i++)await wait(60);
    const a=window.audio;
    await tick();
-   check(!!a&&!a.paused&&a.currentTime>0&&stage.hidden&&exit.hidden,'native playback by default');
+   check(!!a&&!a.paused&&a.currentTime>0&&stage.hidden,'native playback by default');
    check(stage.parentNode===el('canvas-container').parentNode,'desktop stacking context');
    await wait(800);
    el('local-beat-later-btn').click();
-   await bottom();
-   check(reachable(mode),'visible mode switch in player');
+   check(!el('flowlyrics-mode')&&!el('flowlyrics-exit')&&!el('flowlyrics-toggle'),'no independent buttons');
+   check(mode.parentNode===grid&&grid.children[1]===mode,'native preset grid');
+   check(diyPlayerMode,'native DIY layout on fresh profile');
+   el('diy-mode-btn').click();await tick();
+   check(!diyPlayerMode&&getComputedStyle(el('fx-fab')).display==='none','native simple layout');
+   el('diy-mode-btn').click();await tick();
+   check(diyPlayerMode&&getComputedStyle(el('fx-fab')).display!=='none','DIY restores visual console');
+   await openLab();
    await hover(mode);
    mode.click();await tick();
-   check(!stage.hidden&&reachable(exit),'enter and locate exit');
+   check(!stage.hidden&&mode.classList.contains('active')&&grid.querySelectorAll('.active').length===1,'select floating preset');
+   await leaveLab();
    check(reachable(document.querySelector('[data-window-action="close"]')),'window controls');
    move(1,innerHeight/2);await wait(580);
    check(el('playlist-panel').classList.contains('peek')&&reachable(el('playlist-panel')),'native playlist at left edge');
    move(innerWidth*.6,innerHeight*.5);await wait(1550);
    check(!el('playlist-panel').classList.contains('peek'),'playlist retracts');
    setControlsHidden(true);await wait(400);
-   check(reachable(exit),'exit accessible while controls hidden');
-   await hover(exit);
    await bottom();
-   check(reachable(el('progress-bar'))&&reachable(el('play-btn'))&&reachable(mode),'bottom edge restores playback controls');
+   check(reachable(el('progress-bar'))&&reachable(el('play-btn')) ,'bottom edge restores playback controls');
    const before=a.currentTime;
-   exit.click();await tick();
-   check(stage.hidden&&!a.paused&&a.currentTime>=before&&exit.hidden,'exit button preserves playback');
+   await openLab();
+   const original=grid.querySelector('.preset-card');
+   await hover(original);
+   original.click();await tick();
+   check(stage.hidden&&!a.paused&&a.currentTime>=before&&original.classList.contains('active'),'native preset restores playback');
    mode.click();await tick();
+   refreshPresetGrid();await tick();
+   check(mode.classList.contains('active')&&grid.querySelectorAll('.active').length===1,'native highlight refresh');
+   await leaveLab();
    esc();await tick();
    check(stage.hidden&&!a.paused,'Esc restores native playback');
    mode.click();await tick();
@@ -104,12 +125,14 @@
    check(stage.hidden,'shortcut off');
    window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyL',shiftKey:true,altKey:true}));
    check(!stage.hidden,'shortcut on');
-   mode.click();await tick();
+   grid.querySelector('.preset-card').click();await tick();
    await playQueueAt(0,{manual:true});await tick();
    check(stage.hidden&&currentIdx===0,'native mode survives track change');
    mode.click();await tick();
-   document.querySelector('#flowlyrics-toggle').click();await tick();check(stage.hidden,'disable');
-   document.querySelector('#flowlyrics-toggle').click();await tick();check(!stage.hidden,'enable');
+   buildPresetGrid();await tick();
+   check(grid.querySelectorAll('#flowlyrics-preset').length===1&&mode.classList.contains('active'),'grid rebuild');
+   grid.querySelector('.preset-card').click();await tick();check(stage.hidden,'disable');
+   mode.click();await tick();check(!stage.hidden,'enable');
    window.currentIdx=-1;await tick();check(stage.hidden,'idle');
    report.pass=true;
  }catch(e){report.error=String(e.stack);report.body=document.body.className}

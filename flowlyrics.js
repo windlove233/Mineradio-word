@@ -236,72 +236,75 @@
 
   // Only a deliberate selection enters this mode. Carry it across songs, not launches.
   let enabled=false,score,source,track,media,token,length,duration,previous,failed=false;
-  const button=document.createElement('button');
-  button.type='button';button.id='flowlyrics-toggle';button.className='fx-mini-btn';
-  button.style.cssText='width:100%;min-height:34px;margin:6px 0 12px;cursor:pointer';
-  const group=document.querySelector('#lyric-display-mode-seg');
-  group?.before(button);
-  const mode=document.createElement('button');
-  mode.type='button';mode.id='flowlyrics-mode';
-  mode.setAttribute('aria-keyshortcuts','Alt+Shift+L');
-  mode.innerHTML='<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 8h5m3 0h6M2 12h9m3 0h4M2 16h5M13 2v3m-1.5-1.5h3"/></svg><span></span>';
-  bar.append(mode);
-  const exit=document.createElement('button');
-  exit.type='button';exit.id='flowlyrics-exit';
-  exit.innerHTML='<span aria-hidden="true">←</span> 退出悬浮歌词 <kbd>Esc</kbd>';
-  exit.title='返回原版画面，音乐继续播放';
-  exit.setAttribute('aria-keyshortcuts','Escape');
-  exit.hidden=true;
-  canvas.after(exit);
+  const grid=document.getElementById('preset-grid');
+  if(!grid){canvas.remove();return;}
+  // MR hides the native Visual Lab in simple mode. Use its own DIY layout
+  // on a fresh profile, respecting explicit choices and leaving preferences intact.
+  try{
+    if(!window.diyPlayerMode && window.DIY_MODE_STORE_KEY &&
+       localStorage.getItem(window.DIY_MODE_STORE_KEY)===null)
+      window.applyDiyMode?.(true,{save:false});
+  }catch{}
+  const card=document.createElement('div');
+  card.id='flowlyrics-preset';
+  card.className='preset-card';
+  card.dataset.preset='flowlyrics';
+  card.tabIndex=0;
+  card.setAttribute('role','button');
+  card.setAttribute('aria-keyshortcuts','Alt+Shift+L');
+  card.title='悬浮歌词 · Alt + Shift + L 切换，Esc 返回原预设';
+  card.innerHTML=`
+    <div class="pc-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+      <path d="M2 18C10 18 10 6 22 6M3 7h5M3 10h3M16 15h5M14 18h7"/></svg></div>
+    <div class="pc-name">悬浮歌词 <span class="pc-name-en">FLOW LYRICS</span></div>
+    <div class="pc-desc">空间运镜 · 曲线引导</div>`;
   const style=document.createElement('style');
   style.textContent=`
-    #flowlyrics-toggle[aria-pressed=true]{color:#233f43;background:#f5ebd8}
-    #flowlyrics-mode,#flowlyrics-exit{
-      display:inline-flex;align-items:center;gap:7px;box-sizing:border-box;
-      padding:0 13px;height:33px;border-radius:18px;white-space:nowrap;
-      font:500 13px/1 "Microsoft YaHei UI",sans-serif;color:#fff;
-      background:rgba(25,36,40,.84);border:1px solid #ffffff38;
-      box-shadow:0 2px 10px #15222114;cursor:pointer;-webkit-app-region:no-drag;
-    }
-    #bottom-bar #flowlyrics-mode{position:absolute;left:50%;top:-39px;transform:translateX(-50%)}
-    #bottom-bar:not(.visible) #flowlyrics-mode,#bottom-bar.soft-hidden #flowlyrics-mode,
-    #flowlyrics-exit[hidden]{display:none}
-    #flowlyrics-exit{position:fixed;left:50%;transform:translateX(-50%);top:clamp(74px,10vh,94px);
-      z-index:5;color:#234045;background:#fffaf0e8;border-color:#243a4033}
-    #flowlyrics-exit kbd{font:11px/16px monospace;border:1px solid #25434740;border-radius:4px;padding:0 4px}
-    #flowlyrics-mode:hover,#flowlyrics-exit:hover{background:#213e42;color:white}
-    #flowlyrics-mode:focus-visible,#flowlyrics-exit:focus-visible{outline:2px solid #429a94;outline-offset:3px}
+    #flowlyrics-preset .pc-icon{color:#e2be8e}
+    #flowlyrics-preset:focus-visible{outline:2px solid #8ce3d8;outline-offset:2px}
     body.flowlyrics-on #bottom-bar.visible:not(.soft-hidden),body.flowlyrics-on #top-right .icon-btn,
     body.flowlyrics-on #bottom-handle,body.flowlyrics-on .desktop-window-controls button,
-    body.flowlyrics-on #playlist-panel.peek{background-color:rgba(32,46,48,.82)!important}
+    body.flowlyrics-on #fx-fab,body.flowlyrics-on #playlist-panel.peek{background-color:rgba(32,46,48,.82)!important}
     body.flowlyrics-on #canvas-container{opacity:0!important}
   `;
   document.head.append(style);
-  function label(){
-    button.textContent='悬浮歌词  ·  '+(enabled?'已开启':'已关闭')+'    Alt + Shift + L';
-    button.setAttribute('aria-pressed',String(enabled));
-    mode.querySelector('span').textContent=enabled?'返回原版':'悬浮歌词';
-    mode.title=(enabled?'返回原版画面':'切换到悬浮歌词')+'  ·  Alt + Shift + L';
-    mode.setAttribute('aria-pressed',String(enabled));
+  // MR reserves numeric IDs for its shaders. Keep the underlying preset intact
+  // so an exit restores its exact settings without saving an invalid shader ID.
+  function syncGrid(){
+    if(card.parentNode!==grid)grid.insertBefore(card,grid.children[1]||null);
+    card.setAttribute('aria-pressed',String(enabled));
+    for(const el of grid.querySelectorAll('.preset-card')){
+      const active=el===card?enabled:!enabled&&Number(el.dataset.preset)===window.fx?.preset;
+      if(el.classList.contains('active')!==active)el.classList.toggle('active',active);
+    }
   }
+  new MutationObserver(syncGrid).observe(grid,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
+  grid.addEventListener('click',event=>{
+    const selected=event.target.closest('.preset-card');
+    if(!selected)return;
+    if(selected===card){
+      selectMode(true);
+      window.toggleFxPanel?.(false);
+    }
+    else if(enabled)selectMode(false);
+  },true);
+  card.addEventListener('keydown',e=>{
+    if(e.key==='Enter'||e.key===' '){
+      e.preventDefault();e.stopPropagation();
+      if(!e.repeat)card.click();
+    }
+  });
   function visible(show){
     if(canvas.hidden===!show && canvas.style.display===(show?'block':'none'))return;
     canvas.hidden=!show;
-    exit.hidden=!show;
     canvas.style.display=show?'block':'none';
     document.body.classList.toggle('flowlyrics-on',show);
     previous=undefined;
   }
   function selectMode(on){
     enabled=on;failed=false;
-    label();refresh();
-    window.holdBottomControlsVisible?.(1800);
-  }
-  for(const el of [button,mode,exit]){
-    el.addEventListener('click',e=>{
-      e.stopPropagation();
-      selectMode(el!==exit&&!enabled);
-    });
+    syncGrid();refresh();
   }
   // Let MR own the edge detection and panel timers. Only help when the bar is
   // completely hidden and its usual narrow hover target cannot be reached.
@@ -320,7 +323,7 @@
     const escape=!canvas.hidden&&(e.key==='Escape'||e.code==='Escape')&&
       !e.altKey&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey;
     if(!shortcut&&!escape)return;
-    if(escape&&(window.miniQueueOpen||document.querySelector('#fx-panel.show,#playlist-panel.show,#search-results.show')))return;
+    if(escape&&(window.immersiveMode||window.miniQueueOpen||document.querySelector('#fx-panel.peek,#fx-panel.show,#playlist-panel.show,#search-results.show')))return;
     e.preventDefault();e.stopImmediatePropagation();
     if(!e.repeat)selectMode(!enabled);
   },true);
@@ -354,5 +357,5 @@
     }
     requestAnimationFrame(frame);
   }
-  label();frame();
+  syncGrid();frame();
 })();
