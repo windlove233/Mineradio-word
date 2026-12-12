@@ -85,13 +85,28 @@ assert.equal(gap.frames.length,0);
 for(const [j,v] of frame.group.entries()){
  const c=frameShot(sequence,v.t+.42,496,310);
  assert.equal(c.opacity,1);
- assert.ok(j===4?c.x===0&&c.y===0:Math.hypot(c.x,c.y)>100);
+ const [x,y]=[[43,-114],[-177,-35],[148,-8],[-55,122],[21,50]][j];
+ assert.ok(Math.abs(c.x-x)<=21&&Math.abs(c.y-y)<=8,'camera follows offset words');
 }
 for(const w of [310,496,1102]){
  const c=frameShot(sequence,frame.end-.9,w,310);
  assert.ok(c.pull===1&&c.opacity===1);
- assert.ok(c.zoom*510<w&&c.zoom*320<310);
+ assert.ok(c.zoom*598<w&&c.zoom*418<310);
+ assert.equal(c.x,0);assert.equal(c.y,0);
 }
+const at=t=>frameShot(sequence,t,496,310);
+assert.ok(at(frame.start-.34).opacity>.4&&at(frame.start-.34).opacity<.6);
+assert.ok(at(frame.end-.34).opacity>.4&&at(frame.end-.34).opacity<.6);
+let focus=0,previous;
+for(let j=0;j<900;j++){
+ const shot=at(frame.start+j/60);
+ if(previous){
+   assert.ok(Math.abs(shot.x-previous.x)<8&&Math.abs(shot.y-previous.y)<8);
+   assert.ok(Math.abs(shot.zoom-previous.zoom)<.05);
+ }
+ focus=Math.max(shot.focus,focus);previous=shot;
+}
+assert.ok(focus>.8);
 const frozen=trail(score.cues,1.73);
 const pose=camera(score,2.6);
 camera(score,24);

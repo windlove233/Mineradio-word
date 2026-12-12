@@ -148,7 +148,13 @@
       if(group.some(v=>v.cover||v.span<1.18))continue;
       // Leave enough time for the wide composition before the final fade.
       if(start+5===count&&duration&&group[4].span<Math.min(1.5,duration*.08)+1)continue;
-      group.forEach(v=>{v.framed=true;});
+      group.forEach(v=>{
+        v.framed=true;
+        v.style=memoryFaces;
+        v.main=layout(v.text,v.words,v.t,v.span,false,v.style);
+        v.sub=layout(v.translation,[],v.t,v.span,true,v.style);
+        v.height=v.main.height+(v.translation?v.sub.height+v.gap:0);
+      });
       frames.push({group,start:group[0].t,end:group[4].t+group[4].span});
       start+=23;
     }
@@ -281,7 +287,7 @@
     for(const n of bins)sum+=(n-128)**2;
     return Math.tanh(Math.sqrt(sum/bins.length)/44);
   }
-  const stops=[[0,-113],[172,0],[0,113],[-172,0],[0,0]];
+  const stops=[[43,-114],[-177,-35],[148,-8],[-55,122],[21,50]];
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
     module.exports={frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
@@ -302,12 +308,25 @@
   const ink='#1e3036';
   const pi=Math.PI;
   let width,height,scale,paper;
+  const diffusion=document.createElement('canvas');
+  const soft=diffusion.getContext('2d');
+  const fog=document.createElement('canvas');
+  fog.width=96;fog.height=64;
+  const grain=fog.getContext('2d');
+  // A fixed, low-resolution texture gives the frame scene a cloudy paper edge.
+  for(let y=0;y<64;y++)for(let x=0;x<96;x++){
+    const n=sin(x*127.1+y*311.7)*43758.5453;
+    grain.fillStyle='rgba(106,79,94,'+((n-floor(n))*.13)+')';
+    grain.fillRect(x,y,1,1);
+  }
   function resize() {
     const ratio=Math.min(devicePixelRatio||1,2,2560/Math.max(1,innerWidth));
     const w=Math.max(1,Math.round(innerWidth*ratio)),h=Math.max(1,Math.round(innerHeight*ratio));
     if(w===width && h===height)return false;
     canvas.width=width=w;canvas.height=height=h;
     scale=Math.min(w,h)/310;
+    diffusion.width=Math.max(1,Math.round(w/Math.max(3,scale*2.8)));
+    diffusion.height=Math.max(1,Math.round(h/Math.max(3,scale*2.8)));
     paper=document.createElement('canvas');
     paper.width=w;paper.height=h;
     const c=paper.getContext('2d');
@@ -483,50 +502,101 @@
     }
   }
 
-  // Clockwise tour of four strokes, then reveal the whole composition.
+  // Cross the page from one margin to the next before pulling back.
 
-  const bars=[[-255,-160,255,-160],[255,-160,255,160],[255,160,-255,160],[-255,160,-255,-160]];
+  const bars=[[-299,-160,286,-160],[-255,-202,-255,193],[255,-188,255,209],[-292,160,296,160]];
   function frameShot(score,t,w,h){
-    const scene=score.frames.find(f=>t>=f.start-.52&&t<f.end);
+    const scene=score.frames.find(f=>t>=f.start-.68&&t<f.end);
     if(!scene)return null;
     const {group,start,end}=scene,last=group[4];
-    const enter=start===0?1:smooth((t-start+.52)/.5);
-    const exit=group[4]===score.cues.at(-1)?0:smooth(1-(end-t)/Math.min(.38,last.span*.14));
+    const enter=start===0?1:smooth((t-start+.68)/.66);
+    const exit=last===score.cues.at(-1)?0:smooth(1-(end-t)/Math.min(.68,last.span*.26));
     const opacity=enter*(1-exit);
-    let x=0,y=-113,zoom=1.46;
+    let [x,y]=stops[0],zoom=1.6,focus=0;
     for(let i=1;i<5;i++){
-      const duration=Math.min(1.14,group[i-1].span*.48);
-      const q=smooth((t-group[i].t+duration*.86)/duration);
+      const duration=Math.min(1.36,group[i-1].span*.57);
+      const q=smooth((t-group[i].t+duration*.81)/duration);
+      const motion=sin(Math.PI*q);
       x=mix(x,stops[i][0],q);y=mix(y,stops[i][1],q);
-      zoom=mix(zoom,i===4?1.67:1.46,q)-.24*sin(Math.PI*q);
+      zoom=mix(zoom,[1.6,1.39,1.29,1.46,1.28][i],q)-.43*motion;
+      focus=Math.max(focus,motion*(i===1?.84:.46));
     }
-    const pull=smooth(((t-last.t)/last.span-.18)/.39);
-    zoom=mix(zoom,Math.min(w/567,h/447),pull);
-    return {group,x,y,zoom,pull,opacity};
+    const pull=smooth(((t-last.t)/last.span-.14)/.42);
+    const drift=sin((t-start)*1.58);
+    x=mix(x+21*drift,0,pull);
+    y=mix(y+8*cos((t-start)*1.46),0,pull);
+    zoom=mix(zoom+.06*drift,Math.min(w/601,h/450),pull);
+    return {group,x,y,zoom,pull,opacity,focus};
   }
   function drawFrame(shot,t){
     const {group,x,y,zoom,pull,opacity}=shot;
     ctx.save();ctx.scale(zoom,zoom);ctx.translate(-x,-y);
-    ctx.lineCap='butt';ctx.strokeStyle='#28282a';
+    ctx.lineCap='butt';ctx.strokeStyle='#222128';
     for(const [i,[ax,ay,bx,by]] of bars.entries()){
       const v=group[i],q=smooth((t-v.t+.48)/.51);
-      if(q>0)stroke([{x:ax,y:ay},{x:mix(ax,bx,q),y:mix(ay,by,q)}],opacity*(.69+.16*q),2.75);
+      if(q>0)stroke([{x:ax,y:ay},{x:mix(ax,bx,q),y:mix(ay,by,q)}],opacity*(.72+.17*q),2.24);
     }
     for(const [i,v] of group.entries()){
       const age=t-v.t;
-      if(age<0)continue;
-      const fade=smooth((age/v.span-.59)/.38);
-      const light=i===4?1:mix(1-.84*fade,.7,pull);
-      const alpha=opacity*light*smooth(age/.24);
+      if(age<-.32)continue;
+      const fade=smooth((age/v.span-.55)/.47);
+      const light=i===4?1:mix(1-.60*fade,.81,pull);
+      const alpha=opacity*light*smooth((age+.055)/.25);
       const [cx,cy]=stops[i];
       const extent=Math.max(1,...[v.main,v.sub].map(row=>row.glyphs.reduce((r,g)=>Math.max(r,2*Math.abs(g.x)+g.font*g.w),0)));
-      const limit=i===4?182:i%2?134:285;
-      const size=Math.min(i===4?1.32:1,limit/extent,74/(v.main.height+(v.translation?v.sub.height+2:0)));
+      const limit=[305,134,192,276,231][i];
+      const block=v.main.height+(v.translation?v.sub.height+2:0);
+      const size=Math.min(i===4?1.35:1.14,limit/extent,[73,80,52,55,53][i]/block);
       ctx.save();ctx.translate(cx,cy);ctx.scale(size,size);
-      if(i===4)ctx.fillStyle='#101c20';
-      lettering(v,age,alpha,0,2);
+      if(i<4&&age<v.span){
+        const vertical=i===0;
+        const beat=v.span*.16;
+        const away=1-smooth((age/v.span-.62)/.25);
+        ctx.fillStyle='#151318';
+        for(let n=0;n<4;n++){
+          const onset=v.words[n]?v.words[n].t-v.t:n*beat;
+          const amount=smooth((age+.29-Math.min(n*beat,onset))/.16);
+          const dx=vertical?Math.min(extent/2+22,140):(n-1.5)*18;
+          const dy=vertical?(n-1.5)*17:-block*.5-16;
+          ctx.beginPath();ctx.globalAlpha=opacity*away*amount;
+          ctx.arc(dx,dy,4.1*amount,0,pi*2);ctx.fill();
+        }
+      }
+      ctx.fillStyle=i===4?'#16171c':'#34343c';
+      if(alpha>0)lettering(v,age,alpha,0,2);
       ctx.restore();
     }
+    ctx.restore();
+  }
+  function framePaper(shot,t){
+    const phase=smooth((t-shot.group[0].t)/(shot.group[2].t-shot.group[0].t));
+    const cx=width*(.5-.07*shot.x/180),cy=height*(.51-.06*shot.y/110);
+    const glow=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.hypot(width,height)*.62);
+    glow.addColorStop(0,'#fffefe');
+    glow.addColorStop(.51,'rgb('+Math.round(236+18*phase)+',230,'+Math.round(231+4*phase)+')');
+    glow.addColorStop(1,'#a5a1a6');
+    ctx.globalAlpha=shot.opacity;ctx.fillStyle=glow;ctx.fillRect(0,0,width,height);
+    ctx.globalAlpha=shot.opacity*.37;
+    ctx.drawImage(fog,-width*.09-shot.x*scale*.045,-height*.09-shot.y*scale*.06,width*1.18,height*1.18);
+  }
+  function transition(shot,cam){
+    const blend=shot?4*shot.opacity*(1-shot.opacity):0;
+    const memory=cam.album;
+    const cross=4*memory*(1-memory)*(1-(shot?.opacity||0));
+    const blue=cam.palette.blue;
+    const paperEdge=cam.palette.paper*blue*4*(1-(shot?.opacity||0));
+    const power=Math.max(blend,shot?.focus||0,cross*.53,paperEdge*.42);
+    if(power<.015)return;
+    // One small diffusion buffer for lettering and strokes together.
+    soft.imageSmoothingQuality='high';
+    soft.drawImage(canvas,0,0,diffusion.width,diffusion.height);
+    ctx.save();ctx.setTransform(1,0,0,1,0,0);
+    ctx.globalAlpha=power*.95;
+    ctx.filter='blur('+Math.max(.5,power*scale*1.42)+'px)';
+    ctx.drawImage(diffusion,0,0,width,height);
+    ctx.filter='none';
+    ctx.globalAlpha=Math.max(blend*.78,cross*.29,paperEdge*.24);
+    ctx.fillStyle='#fffdfb';ctx.fillRect(0,0,width,height);
     ctx.restore();
   }
   function draw(score,t,bins,rawTime) {
@@ -546,10 +616,12 @@
       ctx.fillStyle='#554651';ctx.globalAlpha=.034*memory;
       for(let y=sin(13*t)*.72;y<height;y+=4)ctx.fillRect(0,y,width,1);
     }
+    const shot=frameShot(score,t,width/scale,height/scale);
+    if(shot)framePaper(shot,t);
     ctx.setTransform(scale,0,0,scale,width/2,height*.485);
     ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineCap=ctx.lineJoin='round';
     ctx.textAlign='center';ctx.textBaseline='middle';
-    const shot=frameShot(score,t,width/scale,height/scale);
+
     const flow=1-(shot?.opacity||0);
     if(flow>0){
       ctx.save();
@@ -576,6 +648,7 @@
       wave.push({x:(j-48)*1.39,y:height*.395/scale+envelope*18*Math.tanh(peak/54)});
     }
     stroke(wave,.86*flow,.79);
+    transition(shot,cam);
     const fade=score.duration>0?smooth(1-(score.duration-rawTime)/Math.min(1.5,score.duration*.08)):0;
     if(fade>0){
       ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=fade;
