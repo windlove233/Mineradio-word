@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {rearLimit,scenes,energy,plan,trail,camera,project}=require('../flowlyrics.js');
+const {frameShot,tipRate,rearLimit,scenes,energy,plan,trail,camera,project}=require('../flowlyrics.js');
 const rows=[.24,1.43,2,3,4.2,4.32,9,17,25,40].map((t,i)=>({t,text:i%2?'天色很美':'A quiet evening',translation:'译文'}));
 rows[0].words=[{t:.24,d:.88,c0:0,c1:1}];
 const score=plan(rows,'Song','Artist',45);
@@ -65,6 +65,32 @@ for(const index of [6,18]){
  assert.ok((camera(sequence,index*3+3).x-pivot.x)*dir<0);
  const before=camera(sequence,index*3-1);
  assert.ok(before.u<index&&before.echo>index&&before.head>index);
+}
+assert.ok(tipRate(55,5,496,310)>tipRate(302,5,496,310)*5);
+assert.ok(tipRate(0,12,496,310)>tipRate(0,210,496,310)*5);
+for(const [i,v] of sequence.cues.entries()){
+ if(!v.thread)continue;
+ const center=v.y+(v.main.height-v.sub.height)*.5;
+ for(let j=-100;j<=100;j++){
+   const p=trail(sequence.cues,i+j/100);
+   if(Math.abs(p.x-v.x)<v.run){
+     assert.ok(Math.abs(p.y-center)<3);
+     assert.equal(p.z,v.z);
+   }
+ }
+}
+const frame=sequence.frames[0];
+assert.ok(frame&&frame.group.length===5);
+assert.equal(gap.frames.length,0);
+for(const [j,v] of frame.group.entries()){
+ const c=frameShot(sequence,v.t+.42,496,310);
+ assert.equal(c.opacity,1);
+ assert.ok(j===4?c.x===0&&c.y===0:Math.hypot(c.x,c.y)>100);
+}
+for(const w of [310,496,1102]){
+ const c=frameShot(sequence,frame.end-.9,w,310);
+ assert.ok(c.pull===1&&c.opacity===1);
+ assert.ok(c.zoom*510<w&&c.zoom*320<310);
 }
 const frozen=trail(score.cues,1.73);
 const pose=camera(score,2.6);

@@ -94,7 +94,12 @@
       v.style=v.memory?memoryFaces:phase>=7&&phase<=10?faces:paperFaces;
       v.main=layout(v.text,v.words,v.t,span,false,v.style);
       v.sub=layout(v.translation,[],v.t,span,true,v.style);
-      v.height=v.main.height+(v.translation ? v.sub.height+1 : 0);
+      v.thread=!!v.translation&&!v.cover&&!v.memory&&(i%3===0||phase===2);
+      v.gap=v.thread?13:1;
+      if(v.thread){
+        v.run=Math.max(...[v.main,v.sub].map(row=>row.glyphs.reduce((n,g)=>Math.max(n,Math.abs(g.x)+g.font*g.w/2),0)))+4;
+      }
+      v.height=v.main.height+(v.translation ? v.sub.height+v.gap : 0);
       if(v.cover){
         v.discSpace=v.solo&&v.height<69?108:72;
         v.height+=v.discSpace;
@@ -135,7 +140,19 @@
       const [a,u,m]=keys[lo],[b,v,n]=keys[hi],p=(t-a)/(b-a);
       return mix(u,v,smooth(p))+(b-a)*p*(1-p)*((1-p)*m-p*n);
     }
-    return {cues,position,duration};
+    // Four adjacent lines build a frame. The fifth is its central refrain.
+    // Skip record cards and rapid fragments that would make the pan frantic.
+    const frames=[];
+    for(let start=Math.min(7,Math.max(0,count-6));start+4<count;start++){
+      const group=cues.slice(start,start+5);
+      if(group.some(v=>v.cover||v.span<1.18))continue;
+      // Leave enough time for the wide composition before the final fade.
+      if(start+5===count&&duration&&group[4].span<Math.min(1.5,duration*.08)+1)continue;
+      group.forEach(v=>{v.framed=true;});
+      frames.push({group,start:group[0].t,end:group[4].t+group[4].span});
+      start+=23;
+    }
+    return {cues,position,duration,frames};
   }
   function scenes(u){
     const phase=((u%12)+12)%12;
@@ -179,9 +196,22 @@
       p.x+=album*18*sin(u*3.6);
     }
     p.z+=grey?21:12;
+    // Keep the dark strand coplanar with the text across its whole width.
+    // Ease back to the original curve only beyond the letter margins.
+    if(!grey){
+      for(const index of [floor(u),floor(u)+1]){
+        const cue=cues[index];
+        if(!cue?.thread)continue;
+        const x=p.x-cue.x;
+        const lock=(1-smooth((Math.abs(x)-cue.run)/134))*(1-smooth((Math.abs(u-index)-.81)/.19));
+        const center=cue.y+(cue.main.height-cue.sub.height)*.5;
+        p.y=mix(p.y,center+2.45*sin(x*.023),lock);
+        p.z=mix(p.z,cue.z,lock);
+      }
+    }
     return p;
   }
-  function camera(score,t) {
+  function pose(score,t) {
     const u=score.position(t),p=point(score.cues,u);
     const solo=score.cues[0].solo;
     const palette=scenes(solo?t/4:u);
@@ -196,11 +226,40 @@
     if(score.duration>0)p.x+=score.cues.at(-1).dir*32*smooth(1-(score.duration-t)/2.2);
     p.roll=0;
     p.u=u;p.palette=palette;p.album=album;
-    const lead=mix(u,score.position(t+.55),.14);
-    // Keep both derivatives positive. The light strand anticipates the bend.
-    p.head=lead+.87+.56*sin(u*Math.PI/3+.36);
-    p.echo=lead+.94+.59*sin(u*Math.PI/3+1.94);
     return p;
+  }
+  // Integrate on a fixed playback clock, so a seek always reconstructs the
+  // same tips. The viewport controls speed, never the already drawn path.
+  function tipRate(x,y,w,h){
+    const edge=Math.max(Math.abs(x)/(w*.5),Math.abs(y)/(h*.5));
+    return mix(1.68,.24,smooth((edge-.64)/.57));
+  }
+  function camera(score,t,w=496,h=310){
+    const cam=pose(score,t),hz=40;
+    const frame=clamp(t,0,score.cues.at(-1).t+12)*hz;
+    let cache=score.tips;
+    if(!cache||cache.w!==w||cache.h!==h)
+      cache=score.tips={w,h,values:[[.05,.21]],speed:[.78,.55]};
+    const {values,speed}=cache;
+    while(values.length<=floor(frame)+1){
+      const time=(values.length-1)/hz,c=pose(score,time);
+      const prev=values.at(-1),next=[];
+      for(let j=0;j<2;j++){
+        const p=project(c,trail(score.cues,prev[j],!!j));
+        const pace=tipRate(p.x,p.y,w,h);
+        const phase=sin(time*1.85+c.u*.6);
+        const pulse=1+(j?-.48:.48)*phase;
+        const lead=prev[j]-c.u;
+        const target=pace*pulse*(1-smooth((lead-1.04)/.88))+Math.max(0,.54-lead)*5;
+        speed[j]+= .16*(target-speed[j]);
+        next.push(prev[j]+speed[j]/hz);
+      }
+      values.push(next);
+    }
+    const k=floor(frame);
+    cam.head=mix(values[k][0],values[k+1][0],frame-k);
+    cam.echo=mix(values[k][1],values[k+1][1],frame-k);
+    return cam;
   }
   function project(cam,p) {
     const k=420/(p.z-cam.z);
@@ -222,8 +281,9 @@
     for(const n of bins)sum+=(n-128)**2;
     return Math.tanh(Math.sqrt(sum/bins.length)/44);
   }
+  const stops=[[0,-113],[172,0],[0,113],[-172,0],[0,0]];
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   if(document.getElementById('flowlyrics-stage'))return;
@@ -268,23 +328,37 @@
     points.forEach(({x,y},i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
     ctx.globalAlpha=clamp(alpha);ctx.lineWidth=weight;ctx.stroke();
   }
-  function drawTrail(cues,cam){
+  function drawTrail(cues,cam,flow){
     // Fade by distance along the stroke. A screen-space gradient would cut off
     // the returning branch at a U-turn. Keep the tail invisible on wide screens.
     const grid=72,rear=rearLimit(cues,cam,width/scale,height/scale);
     for(const grey of [true,false]){
       const tip=grey?cam.echo:cam.head;
-      const alpha=grey?.6:.8;
+      const alpha=flow*(grey?.6:.8);
       ctx.strokeStyle=grey?'#797c80':'#202125';
       const at=u=>project(cam,trail(cues,u,grey));
       let points=[at(rear)],last=0;
       for(let n=floor(rear*grid)+1;n<=Math.ceil(tip*grid);n++){
         const u=Math.min(tip,n/grid);
         const fade=smooth((u-cam.u+3.8+width/scale/258)/1.16);
-        const opacity=Math.round(fade*18)/18*smooth((tip-u)/.19);
+        const opacity=Math.round(fade*18)/18;
         points.push(at(u));
         if(opacity!==last||u===tip){
-          stroke(points,alpha*(last+opacity)/2,grey?.64:.84);
+          const weight=grey?.64:.84;
+          // Taper only the last few projected pixels. A single continuous
+          // gradient here avoids overlapping round caps at the moving tip.
+          if(u===tip&&points.length>2){
+            const end=points.at(-1);
+            let k=points.length-2;
+            while(k>0&&Math.hypot(points[k].x-end.x,points[k].y-end.y)<24)k--;
+            const base=points[k];
+            if(k)stroke(points.slice(0,k+1),alpha,weight);
+            const brush=ctx.createLinearGradient(base.x,base.y,end.x,end.y);
+            const color=grey?'#797c80':'#202125';
+            brush.addColorStop(0,color);brush.addColorStop(.32,color+'ec');brush.addColorStop(1,color+'00');
+            ctx.strokeStyle=brush;
+            stroke(points.slice(k),alpha,weight);
+          }else stroke(points,alpha*(last+opacity)/2,weight);
           points=[points.at(-1)];
         }
         last=opacity;
@@ -328,7 +402,7 @@
     ctx.restore();
     ctx.translate(0,v.discSpace);
   }
-  function drawCue(v,i,cam,t,level) {
+  function drawCue(v,i,cam,t,level,flow) {
     const p=project(cam,v), age=t-v.t, offset=Math.abs(i-cam.u);
     const past=cam.u-i;
     const echo=v.memory&&past>0?cam.album*(1-smooth((past-2.25)/1.12)):0;
@@ -336,11 +410,11 @@
     const flash=smooth((cam.u%12-5.64)/.66)*(1-smooth((cam.u%12-6.3)/.54));
     const normal=(1-.81*defocus)*(1-smooth((offset-.64)/.29));
     const held=echo*clamp(1-.34*past+.43*flash*smooth(past-1));
-    const alpha=Math.max(normal,held)*smooth((age+.46)/.48);
+    const alpha=flow*Math.max(normal,held)*smooth((age+.46)/.48);
     if(alpha<.003)return;
     ctx.save();
     ctx.translate(p.x,p.y);ctx.scale(p.k,p.k);
-    if(v.memory||v.main.height>28||v.sub.height>20){
+    if(!v.thread&&(v.memory||v.main.height>28||v.sub.height>20)){
       // Soften ink at the sides of wrapped lines without moving the underlying path.
       const radius=v.memory?Math.min(1,.14+v.main.glyphs.reduce((n,g)=>n+g.w*g.font,0)/255):1;
       ctx.save();ctx.scale(radius,(v.height+24)/290);
@@ -364,14 +438,6 @@
       }
     }
     const anchor=sin(i*1.41)*65;
-    if(!v.memory&&!v.cover&&(i%4===1||i%4===3)){
-      const rise=smooth((age+.38)/.59),leave=smooth((age-Math.min(2.4,v.span*.53))/.7);
-      const cut=v.height*.5+10, reach=height/scale+90;
-      for(const sign of [-1,1])stroke([
-        {x:anchor,y:sign*mix(reach,cut,rise)},
-        {x:anchor,y:sign*mix(reach+8,cut,leave)}
-      ],alpha*.86*(1-leave),1.05);
-    }
     const ringStart=v.words.length ? v.words.reduce((a,b)=>b.d>a.d?b:a).t-v.t : Math.min(1.28,v.span*.31);
     if(v.cover)drawRecord(v,age,alpha,level);
     else if(!v.memory&&i%4===2){
@@ -388,6 +454,12 @@
       ctx.lineWidth=.65+3*Math.exp(-18*q);ctx.beginPath();
       ctx.arc(anchor,4,1+96*(1-(1-q)**2),0,pi*2);ctx.stroke();
     }
+    if(v.cover)ctx.translate(0,-v.discSpace/2);
+    lettering(v,age,alpha,defocus,v.gap);
+    ctx.restore();
+  }
+  function lettering(v,age,alpha,defocus,gap){
+    const block=v.main.height+(v.translation?v.sub.height+gap:0);
     for(const [row,sub] of [[v.main,false],[v.sub,true]]){
       let font='';
       for(const glyph of row.glyphs) {
@@ -401,7 +473,7 @@
         const blur=v.memory?0:scale*(defocus*1.65+(1-a)*1.45);
         const filter=blur>.45?'blur('+Math.round(blur*2)/2+'px)':'none';
         if(ctx.filter!==filter)ctx.filter=filter;
-        const y=glyph.y-v.height/2+glyph.font*.56+(sub?v.main.height+1:0);
+        const y=glyph.y-block/2+glyph.font*.56+(sub?v.main.height+gap:0);
         const x=glyph.x*(1+.018*breathe),baseline=y+2*(1-a)-breathe*.55;
         if(!defocus&&a===1&&glyph.ch.trim()){
           ctx.strokeStyle='#f7f9f5';ctx.lineWidth=1.55;ctx.strokeText(glyph.ch,x,baseline);
@@ -409,10 +481,56 @@
         ctx.fillText(glyph.ch,x,baseline);
       }
     }
+  }
+
+  // Clockwise tour of four strokes, then reveal the whole composition.
+
+  const bars=[[-255,-160,255,-160],[255,-160,255,160],[255,160,-255,160],[-255,160,-255,-160]];
+  function frameShot(score,t,w,h){
+    const scene=score.frames.find(f=>t>=f.start-.52&&t<f.end);
+    if(!scene)return null;
+    const {group,start,end}=scene,last=group[4];
+    const enter=start===0?1:smooth((t-start+.52)/.5);
+    const exit=group[4]===score.cues.at(-1)?0:smooth(1-(end-t)/Math.min(.38,last.span*.14));
+    const opacity=enter*(1-exit);
+    let x=0,y=-113,zoom=1.46;
+    for(let i=1;i<5;i++){
+      const duration=Math.min(1.14,group[i-1].span*.48);
+      const q=smooth((t-group[i].t+duration*.86)/duration);
+      x=mix(x,stops[i][0],q);y=mix(y,stops[i][1],q);
+      zoom=mix(zoom,i===4?1.67:1.46,q)-.24*sin(Math.PI*q);
+    }
+    const pull=smooth(((t-last.t)/last.span-.18)/.39);
+    zoom=mix(zoom,Math.min(w/567,h/447),pull);
+    return {group,x,y,zoom,pull,opacity};
+  }
+  function drawFrame(shot,t){
+    const {group,x,y,zoom,pull,opacity}=shot;
+    ctx.save();ctx.scale(zoom,zoom);ctx.translate(-x,-y);
+    ctx.lineCap='butt';ctx.strokeStyle='#28282a';
+    for(const [i,[ax,ay,bx,by]] of bars.entries()){
+      const v=group[i],q=smooth((t-v.t+.48)/.51);
+      if(q>0)stroke([{x:ax,y:ay},{x:mix(ax,bx,q),y:mix(ay,by,q)}],opacity*(.69+.16*q),2.75);
+    }
+    for(const [i,v] of group.entries()){
+      const age=t-v.t;
+      if(age<0)continue;
+      const fade=smooth((age/v.span-.59)/.38);
+      const light=i===4?1:mix(1-.84*fade,.7,pull);
+      const alpha=opacity*light*smooth(age/.24);
+      const [cx,cy]=stops[i];
+      const extent=Math.max(1,...[v.main,v.sub].map(row=>row.glyphs.reduce((r,g)=>Math.max(r,2*Math.abs(g.x)+g.font*g.w),0)));
+      const limit=i===4?182:i%2?134:285;
+      const size=Math.min(i===4?1.32:1,limit/extent,74/(v.main.height+(v.translation?v.sub.height+2:0)));
+      ctx.save();ctx.translate(cx,cy);ctx.scale(size,size);
+      if(i===4)ctx.fillStyle='#101c20';
+      lettering(v,age,alpha,0,2);
+      ctx.restore();
+    }
     ctx.restore();
   }
   function draw(score,t,bins,rawTime) {
-    const cam=camera(score,t);
+    const cam=camera(score,t,width/scale,height/scale);
     ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
     const {memory,blue}=cam.palette;
     const wash=ctx.createLinearGradient(0,0,0,height);
@@ -431,20 +549,19 @@
     ctx.setTransform(scale,0,0,scale,width/2,height*.485);
     ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineCap=ctx.lineJoin='round';
     ctx.textAlign='center';ctx.textBaseline='middle';
-    ctx.save();
-    if(cam.album>.001){
-      const w=width/scale,h=height/scale;
-      const dx=sin(cam.x*.009)*w*.056;
-      const a=cam.album*(.39+.035*sin(t*17));
-      stroke([{x:-w*.45+dx,y:-h*.235},{x:w*.32+dx,y:-h*.235}],a,.85);
-      stroke([{x:w*.34+dx,y:-h*.36},{x:w*.34+dx,y:h*.33}],a,.92);
-      stroke([{x:-w*.36+dx,y:h*.32},{x:w*.41+dx,y:h*.32}],a*.76,.68);
+    const shot=frameShot(score,t,width/scale,height/scale);
+    const flow=1-(shot?.opacity||0);
+    if(flow>0){
+      ctx.save();
+      drawTrail(score.cues,cam,flow);
+      const i=floor(cam.u),level=energy(bins);
+      for(let j=Math.max(0,i-3);j<=Math.min(score.cues.length-1,i+2);j++){
+        const cue=score.cues[j];
+        if(!cue.framed)drawCue(cue,j,cam,t,level,flow);
+      }
+      ctx.restore();
     }
-    drawTrail(score.cues,cam);
-    const i=floor(cam.u),level=energy(bins);
-    for(let j=Math.max(0,i-3);j<=Math.min(score.cues.length-1,i+2);j++)
-      drawCue(score.cues[j],j,cam,t,level);
-    ctx.restore();
+    if(shot)drawFrame(shot,t);
     const wave=[];
     for(let j=0;j<=96;j++){
       let peak=0;
@@ -458,7 +575,7 @@
       const envelope=sin(pi*j/96)**.55;
       wave.push({x:(j-48)*1.39,y:height*.395/scale+envelope*18*Math.tanh(peak/54)});
     }
-    stroke(wave,.86,.79);
+    stroke(wave,.86*flow,.79);
     const fade=score.duration>0?smooth(1-(score.duration-rawTime)/Math.min(1.5,score.duration*.08)):0;
     if(fade>0){
       ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=fade;
