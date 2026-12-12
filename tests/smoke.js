@@ -7,12 +7,16 @@
  try{
    await wait(850);
    check(!!stage&&typeof parseYrcText==='function'&&typeof getAdjustedLyricPlaybackTime==='function','MR scripts');
-   // Local silent WAV. No external music services, accounts or personal media.
+   // Local synthetic WAV (browser muted). No external music services, accounts or personal media.
    const buffer=new ArrayBuffer(44+8000*2*20),v=new DataView(buffer);
    const str=(n,s)=>[...s].forEach((ch,i)=>v.setUint8(n+i,ch.charCodeAt(0)));
    str(0,'RIFF');v.setUint32(4,buffer.byteLength-8,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);
    [1,1].forEach((n,i)=>v.setUint16(20+2*i,n,true));v.setUint32(24,8000,true);v.setUint32(28,16000,true);
    v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,buffer.byteLength-44,true);
+   for(let i=0;i<160000;i++){
+     const t=i/8000;
+     v.setInt16(44+2*i,Math.round((8000+5200*Math.sin(6*t))*Math.sin(440*Math.PI*t)),true);
+   }
    dismissSplash({instant:true});
    document.body.classList.add('desktop-shell');
    document.documentElement.classList.add('desktop-shell-root');
@@ -126,8 +130,16 @@
      check(!stage.hidden&&!el('local-beat-modal').classList.contains('show'),'Esc respects native dialog');
    }
    el('local-beat-later-btn').click();
+   check(window.analyser&&window.timeDomainData.some(n=>n>132),'MR receives synthetic audio');
    audio.pause();audio.currentTime=2;await tick();
    const empty=stage.toDataURL();check(empty!==first&&!stage.hidden,'new track without lyrics');
+   window.lyricsLines=[{t:0,text:'纯音乐，请欣赏'}];await tick();
+   check(stage.toDataURL()===empty,'instrumental placeholder becomes record');
+   audio.currentTime=12;await tick();
+   report.record=stage.toDataURL();
+   check(report.record!==empty,'record animates without lyrics');
+   audio.currentTime=2;await tick();
+   check(stage.toDataURL()===empty,'record returns after seek');
    document.getElementById('custom-lyric-input').value='[00:01.00]风吹向远方\n[00:06.00]灯火渐亮';
    saveCustomLyricForCurrent();await tick();
    const custom=stage.toDataURL();
@@ -148,6 +160,33 @@
    check(grid.querySelectorAll('#flowlyrics-preset').length===1&&mode.classList.contains('active'),'grid rebuild');
    grid.querySelector('.preset-card').click();await tick();check(stage.hidden,'disable');
    mode.click();await tick();check(!stage.hidden,'enable');
+   audio.pause();
+   window.lyricsLines=[
+     {t:0,text:'A quiet river',translation:'静静的河流'},
+     {t:3,text:'When the morning breaks over the distant mountains',translation:'晨光越过远山'},
+     {t:6,text:'雨点落在窗前',translation:'Raindrops at my window'},
+     {t:9,text:'Stay',translation:'停留'}
+   ];
+   const sheet=document.createElement('canvas'),g=sheet.getContext('2d');
+   sheet.width=1200;sheet.height=5*Math.round(400*stage.height/stage.width);
+   const times=[.32,1.6,2.4,2.7,3.15,4.8,5.6,6.2,7.4,8.7,9.6,10.6,14.7,16.5,18.7];
+   for(const [i,time] of times.entries()){
+     audio.currentTime=time;await tick();
+     g.drawImage(stage,i%3*400,Math.floor(i/3)*sheet.height/5,400,sheet.height/5);
+   }
+   const tail=stage.toDataURL();
+   audio.currentTime=16.5;await tick();
+   check(stage.toDataURL()!==tail,'instrumental motion');
+   audio.currentTime=18.7;await tick();
+   check(stage.toDataURL()===tail,'instrumental seek returns same frame');
+   report.sheet=sheet.toDataURL();
+   window.lyricsLines=[{t:0,text:'A'},{t:15,text:'Back'}];
+   audio.currentTime=10;await tick();
+   const interlude=stage.toDataURL();
+   audio.currentTime=16.5;await tick();
+   check(!stage.hidden&&stage.toDataURL()!==interlude,'return from long instrumental break');
+   audio.currentTime=10;await tick();
+   check(stage.toDataURL()===interlude,'seek back into break');
    window.currentIdx=-1;await tick();check(stage.hidden,'idle');
    report.pass=true;
  }catch(e){report.error=String(e.stack);report.body=document.body.className}

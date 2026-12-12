@@ -10,25 +10,33 @@
   const graphemes = typeof Intl.Segmenter === 'function'
     ? new Intl.Segmenter(undefined,{granularity:'grapheme'}) : null;
   const chars = s => graphemes ? Array.from(graphemes.segment(s),g=>g.segment) : codepoints(s);
+  const faces=['"Times New Roman","SimSun",serif','"Microsoft YaHei","DengXian",sans-serif'];
+  const metrics=typeof document==='undefined'?null:document.createElement('canvas').getContext('2d');
   const unit = ch => /[^\x00-\xff]/.test(ch) ? 1 : .596;
   function layout(text, native, start, span, translation=false) {
     const letters=chars(text);
-    const widths=letters.map(unit);
+    if(metrics)metrics.font='100px '+faces[+translation];
+    const widths=letters.map(ch=>metrics ? (metrics.measureText(ch).width/100||unit(ch))+.009 : unit(ch));
     const width=widths.reduce((a,b)=>a+b,0);
-    const size=Math.min(translation?13:18, 234/Math.max(width,1));
-    const rows=Math.min(4,Math.max(1,Math.ceil(width*(translation?10:12)/234)));
-    const rowSize=Math.max(size,Math.min(translation?13:18,226*rows/(width+1)));
+    const rows=Math.min(5,Math.max(1,Math.ceil(width*(translation?11:15)/238)));
+    const rowSize=Math.min(translation?15:22,238*rows/Math.max(1,width));
     let pos=0, index=0;
-    const groups=Array.from({length:rows},()=>[]);
+    const groups=[[]];
+    let edge=width/rows;
     for(let j=0;j<letters.length;j++) {
       const w=widths[j], word=native.find(v=>index>=v.c0 && index<v.c1);
       const progress=pos/Math.max(1,width);
-      const onset=word ? clamp(word.t-start,0,span*.96)
-        : progress*Math.min(1.45,span*.48);
+      const within=word?(index-word.c0)/(word.c1-word.c0):0;
+      const onset=word ? clamp(word.t-start+within*Math.min(.32,(word.d||0)*.48),0,span*.94)
+        : progress*Math.min(1.28,span*.38);
       const hold=word ? Math.min(Number(word.d)||0,span-onset) : 0;
-      groups[Math.min(rows-1,floor((pos+w/2)*rows/width))].push({
-        ch: letters[j],w, onset,hold, progress
-      });
+      // Prefer a nearby word boundary. Allow long unbroken strings to wrap.
+      if(groups.length<rows && groups.at(-1).length &&
+        (pos+w/2>=edge+2 || (pos>=edge-2 && !/[a-z0-9']/i.test(letters[j-1]+letters[j]) ) ||
+         (pos>=edge-2 && /\s/.test(letters[j-1])))){
+        groups.push([]);edge=pos+(width-pos)/(rows-groups.length+1);
+      }
+      groups.at(-1).push({ch:letters[j],w,onset,hold,progress});
       pos+=w;
       index+=letters[j].length;
     }
@@ -38,45 +46,64 @@
       let x=-length*font/2;
       for(const v of row) {
         v.x=x+v.w*font/2;
-        v.y=r*rowSize*1.2;
+        v.y=r*rowSize*1.16;
         v.font=font;
         x+=v.w*font;
       }
     });
-    return {glyphs:groups.flat(), height:rowSize*1.2*rows};
+    return {glyphs:groups.flat(), height:rowSize*1.16*groups.length};
   }
   function plan(lines,title,artist,duration) {
     const sorted=(lines||[]).filter(v=>v && !v.fallback && Number.isFinite(v.t) &&
       v.t>=0 && typeof v.text==='string' && v.text.trim()).slice().sort((a,b)=>a.t-b.t);
-    const cues=[];
+    if(sorted.length===1&&/^(纯音乐|纯音乐请欣赏|暂无歌词|instrumental|no lyrics)$/i.test(
+      sorted[0].text.replace(/[\s，。,.！!~～]/g,'')))sorted.length=0;
+    const linesByTime=[];
     for(const v of sorted) {
-      const last=cues.at(-1),text=v.text.trim();
+      const last=linesByTime.at(-1),text=v.text.trim();
       if(last && v.t-last.t<.05) {
         if(text!==last.text && !last.translation) last.translation=text;
         continue;
       }
-      cues.push({t:v.t,text,translation:String(v.translation||'').trim(),
+      linesByTime.push({t:v.t,text,lineDuration:v.source==='yrc-line'?Number(v.duration)||0:0,translation:String(v.translation||'').trim(),
         words:(v.words||[]).filter(w=>Number.isFinite(w.t)&&w.c1>w.c0)});
     }
-    if(!cues.length || cues[0].t>3.2)
-      cues.unshift({t:0,text:title||'♪',translation:artist||'',words:[],cover:true});
+    const cues=[];
+    const record=t=>({t,text:title||'♪',translation:artist==='本地文件'?'':artist||'',
+      words:[],cover:true,solo:!linesByTime.length});
+    if(!linesByTime.length||linesByTime[0].t>3.2)cues.push(record(0));
+    for(const [i,line] of linesByTime.entries()){
+      cues.push(line);
+      const next=linesByTime[i+1]?.t??duration;
+      // Keep timed syllables through their actual end. Plain LRC has no end
+      // timestamp, so allow extra reading time before assuming an interlude.
+      const end=line.words.reduce((t,w)=>Math.max(t,w.t+(Number(w.d)||0)),line.t+line.lineDuration);
+      const release=end>line.t?Math.max(line.t+3,end+1.6)
+        :line.t+clamp(4.8+chars(line.text).length*.095,5.6,8);
+      if(next-release>=5)cues.push(record(release));
+    }
     const count=cues.length;
     cues.forEach((v,i)=>{
       const span=Math.max(.05,(cues[i+1]?.t || (duration>v.t?duration:v.t+6))-v.t);
       v.span=span;
       v.main=layout(v.text,v.words,v.t,span);
       v.sub=layout(v.translation,[],v.t,span,true);
-      v.height=v.main.height+(v.translation ? v.sub.height+4 : 0);
+      v.height=v.main.height+(v.translation ? v.sub.height+1 : 0);
+      if(v.cover){
+        v.discSpace=v.solo&&v.height<69?108:72;
+        v.height+=v.discSpace;
+        v.progressTime=v.solo?duration:span;
+      }
       v.x=i*258;
-      v.y=64*sin(i*1.94)+25*sin(i*.733);
-      v.z=490+65*cos(i*1.73);
-      v.arrive=v.t+Math.min(.18,span*.15);
-      v.depart=v.t+span-Math.min(1.35,span*.41);
+      v.y=96*sin(i*1.94)+42*sin(i*.733);
+      v.z=490+101*cos(i*1.73);
+      v.arrive=v.t+Math.min(.27,span*.18)*(.74+.26*cos(i*2.2));
+      v.depart=v.t+span-Math.min(.94+.21*sin(i*1.7),span*.34);
     });
     // Each segment has an approach and a glide. Bounded tangents prevent overshoot.
     const keys=[];
     cues.forEach((v,i)=>{
-      keys.push([v.arrive,i-.065],[v.depart,i+(i===count-1?.045:.093)]);
+      keys.push([v.arrive,i-.043],[v.depart,i+(i===count-1?.045:.059)]);
     });
     const slopes=keys.slice(1).map(([t,u],i)=>(u-keys[i][1])/(t-keys[i][0]));
     keys.forEach((k,i)=>{
@@ -105,26 +132,35 @@
   function trail(cues,u) {
     const p=point(cues,u);
     const i=clamp(floor(u),0,cues.length-1),a=cues[i],b=cues[i+1]||a;
-    p.y+=mix(a.height,b.height,smooth(u-i))*.5+29+8*sin(u*4.35)+5*cos(u*6.2);
+    const blend=smooth((u-i-.19)/.62);
+    p.y=mix(a.y+a.height*.5,b.y+b.height*.5,blend)+24+7*sin(u*5.35)+4*cos(u*6.2)
+      +29*sin(Math.PI*u)**2*sin(u*3.2);
     p.z+=12;
     return p;
   }
   function camera(score,t) {
     const u=score.position(t),p=point(score.cues,u);
-    p.z-=421+27*cos(u*3.5+t*.56);
-    p.y+=6*sin(t*.64)+10*sin(u*Math.PI*2);
-    p.roll=.018*sin(u*3.5)+.013*sin(t*.48);
+    p.z-=418+29*cos(u*3.5+t*.45)+78*sin(u*Math.PI)**2*cos(u*2.3);
+    p.y+=4*sin(t*.64)+12*sin(u*Math.PI*2);
+    if(score.cues[0].solo)p.x+=13*sin(t*.21);
+    p.roll=.009*sin(t*.48)+.104*sin(u*Math.PI)**2*sin(u*2.5);
     p.u=u;
     // Independent, strictly ordered lead. Side-to-side distance changes with phrasing.
-    p.head=mix(u,score.position(t+.34),.65)+.24+.075*sin(3.7*u)+.06*smooth(t/8);
+    p.head=mix(u,score.position(t+.29),.65)+.39+.075*sin(3.7*u)+.06*smooth(t/8);
     return p;
   }
   function project(cam,p) {
     const k=420/(p.z-cam.z);
     return {x:(p.x-cam.x)*k,y:(p.y-cam.y)*k,k};
   }
+  function energy(bins){
+    if(!bins?.length)return 0;
+    let sum=0;
+    for(const n of bins)sum+=(n-128)**2;
+    return Math.tanh(Math.sqrt(sum/bins.length)/44);
+  }
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={plan,point,trail,camera,project};return;
+    module.exports={energy,plan,point,trail,camera,project};return;
   }
 
   if(document.getElementById('flowlyrics-stage'))return;
@@ -140,7 +176,7 @@
   nativeStage.after(canvas);
   const ctx=canvas.getContext('2d',{alpha:false});
   if(!ctx){canvas.remove();return;}
-  const ink='#223f44';
+  const ink='#1e3036';
   const pi=Math.PI;
   let width,height,scale,paper;
   function resize() {
@@ -173,19 +209,76 @@
     // Fixed sampling grid and an interpolated last point keep the ink stable on seeks.
     const grid=96;
     const rear=floor((cam.u-(width/scale+220)/258)*grid);
-    const points=[];
-    for(let j=rear;j<cam.head*grid;j++)points.push(project(cam,trail(cues,j/grid)));
-    points.push(project(cam,trail(cues,cam.head)));
-    stroke(points,.79,.83);
+    const points=[],echo=[];
+    function sample(u){
+      const p=trail(cues,u);
+      points.push(project(cam,p));
+      // A second strand shares the same fixed spatial coordinates on every seek.
+      echo.push(project(cam,{...p,y:p.y+12*sin(6*u+.6)+6*cos(11*u),z:p.z+9}));
+    }
+    for(let j=rear;j<cam.head*grid;j++)sample(j/grid);
+    sample(cam.head);
+    const tip=points.at(-1);
+    const fade=ctx.createLinearGradient(tip.x-39,tip.y,tip.x+3,tip.y);
+    fade.addColorStop(0,ink);fade.addColorStop(1,'transparent');
+    ctx.save();ctx.strokeStyle=fade;
+    stroke(echo,.22,.55);
+    stroke(points,.71,.71);
+    ctx.restore();
   }
-  function drawCue(v,i,cam,t) {
+  function drawRecord(v,age,alpha,level){
+    // A time-driven miniature record works with local music, without artwork requests.
+    ctx.save();
+    ctx.translate(0,-v.height/2+v.discSpace*.44);
+    const open=smooth((age+.14)/.68);
+    const size=(.72+.28*open)*v.discSpace/72;
+    ctx.scale(size,size);
+    if(v.progressTime>0){
+      const end=-pi/2+2*pi*clamp(age/v.progressTime);
+      ctx.globalAlpha=alpha*open*.24;ctx.lineWidth=.42;
+      ctx.beginPath();ctx.arc(0,0,32,0,2*pi);ctx.stroke();
+      ctx.globalAlpha=alpha*open*.84;ctx.lineWidth=.75;
+      ctx.beginPath();ctx.arc(0,0,32,-pi/2,end);ctx.stroke();
+      ctx.beginPath();ctx.arc(32*cos(end),32*sin(end),1.55,0,pi*2);ctx.fill();
+    }
+    if(level>.01){
+      ctx.globalAlpha=alpha*open*level*.54;ctx.lineWidth=.55;
+      ctx.beginPath();ctx.arc(0,0,33+level*6,0,2*pi);ctx.stroke();
+    }
+    ctx.globalAlpha=alpha*open;
+    ctx.beginPath();ctx.arc(0,0,28,0,2*pi);ctx.fill();
+    ctx.rotate(age*.94);
+    ctx.strokeStyle='#deeff0';ctx.lineWidth=.46;
+    for(let r=12;r<27;r+=2){
+      ctx.globalAlpha=alpha*open*.23;
+      ctx.beginPath();ctx.arc(0,0,r,0,2*pi);ctx.stroke();
+      ctx.globalAlpha=alpha*open*.67;
+      ctx.beginPath();ctx.arc(0,0,r,-.42,.21);ctx.stroke();
+    }
+    ctx.globalAlpha=alpha*open;ctx.fillStyle='#e6c69e';
+    ctx.beginPath();ctx.arc(0,0,10,0,2*pi);ctx.fill();
+    ctx.fillStyle=ink;ctx.beginPath();ctx.arc(0,0,1.7,0,2*pi);ctx.fill();
+    ctx.beginPath();ctx.arc(0,-6,1,0,2*pi);ctx.fill();
+    ctx.restore();
+    ctx.translate(0,v.discSpace);
+  }
+  function drawCue(v,i,cam,t,level) {
     const p=project(cam,v), age=t-v.t, offset=Math.abs(i-cam.u);
-    const alpha=(1-smooth((offset-.25)/.97))*smooth((age+1.15)/.95);
+    const defocus=smooth((offset-.09)/.65);
+    const alpha=(1-.81*defocus)*(1-smooth((offset-.64)/.29))*smooth((age+.46)/.48);
     if(alpha<.003)return;
     ctx.save();
     ctx.translate(p.x,p.y);ctx.scale(p.k,p.k);
+    if(v.main.height>28||v.sub.height>20){
+      // Soften ink at the sides of wrapped lines without moving the underlying path.
+      ctx.save();ctx.scale(1,(v.height+24)/290);
+      const veil=ctx.createRadialGradient(0,0,60,0,0,155);
+      veil.addColorStop(0,'#f7faf9');veil.addColorStop(.63,'#f7faf9');veil.addColorStop(1,'rgba(247,250,249,0)');
+      ctx.fillStyle=veil;ctx.globalAlpha=.82*alpha;ctx.fillRect(-156,-156,312,312);
+      ctx.restore();
+    }
     const anchor=sin(i*1.41)*65;
-    if(i%3!==1){
+    if(!v.cover&&(i%4===1||i%4===3)){
       const rise=smooth((age+.38)/.59),leave=smooth((age-Math.min(2.4,v.span*.53))/.7);
       const cut=v.height*.5+10, reach=height/scale+90;
       for(const sign of [-1,1])stroke([
@@ -194,24 +287,40 @@
       ],alpha*.86*(1-leave),1.05);
     }
     const ringStart=v.words.length ? v.words.reduce((a,b)=>b.d>a.d?b:a).t-v.t : Math.min(1.28,v.span*.31);
-    for(const delay of [0,.38]){
+    if(v.cover)drawRecord(v,age,alpha,level);
+    else if(i%4===2){
+      for(let n=0;n<4;n++){
+        const a=smooth((age-n*Math.min(.27,v.span*.12))/.24);
+        ctx.globalAlpha=alpha*a*.82;ctx.beginPath();
+        ctx.arc((n-1.5)*12,-v.height/2-13,2.1*a,0,pi*2);ctx.fill();
+      }
+    }
+    if(!v.cover&&i%4===0)for(const delay of [0,.38]){
       const q=(age-ringStart-delay)/1.85;
       if(q<=0||q>=1)continue;
-      ctx.globalAlpha=alpha*(1-smooth(q))*.56;
+      ctx.globalAlpha=alpha*(1-smooth(q))*.38;
       ctx.lineWidth=.65+3*Math.exp(-18*q);ctx.beginPath();
       ctx.arc(anchor,4,1+96*(1-(1-q)**2),0,pi*2);ctx.stroke();
     }
     for(const [row,sub] of [[v.main,false],[v.sub,true]]){
       let font='';
       for(const glyph of row.glyphs) {
-        const d=age-glyph.onset-(sub?.085:0);
-        const a=smooth((d+.22)/.37);
+        const d=age-glyph.onset-(sub?.065:0);
+        const a=smooth((d+.18)/Math.min(.42,v.span*.36));
+        if(!a)continue;
         const breathe=glyph.hold>.46?smooth(d/glyph.hold):0;
-        ctx.globalAlpha=alpha*(.15*smooth((d+.86)/.62)+.85*a)*(sub?.83:1);
-        const face=glyph.font+'px '+(sub?'"DengXian Light","Microsoft YaHei",sans-serif':'"Courier New","DengXian Light",monospace');
+        ctx.globalAlpha=alpha*a*(sub?.88:1);
+        const face=glyph.font+'px '+faces[+sub];
         if(font!==face)ctx.font=font=face;
-        const y=glyph.y-v.height/2+glyph.font*.56+(sub?v.main.height+4:0);
-        ctx.fillText(glyph.ch,glyph.x*(1+.014*breathe),y+4*(1-a)-breathe*.55);
+        const blur=scale*(defocus*1.65+(1-a)*1.45);
+        const filter=blur>.45?'blur('+Math.round(blur*2)/2+'px)':'none';
+        if(ctx.filter!==filter)ctx.filter=filter;
+        const y=glyph.y-v.height/2+glyph.font*.56+(sub?v.main.height+1:0);
+        const x=glyph.x*(1+.018*breathe),baseline=y+2*(1-a)-breathe*.55;
+        if(!defocus&&a===1&&glyph.ch.trim()){
+          ctx.strokeStyle='#f7f9f5';ctx.lineWidth=1.55;ctx.strokeText(glyph.ch,x,baseline);
+        }
+        ctx.fillText(glyph.ch,x,baseline);
       }
     }
     ctx.restore();
@@ -219,21 +328,33 @@
   function draw(score,t,bins) {
     const cam=camera(score,t);
     ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
-    ctx.setTransform(scale,0,0,scale,width/2,height*.466);
+    const wash=ctx.createLinearGradient(0,0,0,height);
+    wash.addColorStop(0,'#cfeef9');wash.addColorStop(.54,'#fbffff');wash.addColorStop(1,'#e8e3e2');
+    ctx.globalAlpha=.71+.15*sin(cam.u*1.74+t*.19);
+    ctx.fillStyle=wash;ctx.fillRect(0,0,width,height);
+    ctx.setTransform(scale,0,0,scale,width/2,height*.485);
     ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineCap=ctx.lineJoin='round';
     ctx.textAlign='center';ctx.textBaseline='middle';
     ctx.save();ctx.rotate(cam.roll);
     drawTrail(score.cues,cam);
-    const i=floor(cam.u);
+    const i=floor(cam.u),level=energy(bins);
     for(let j=Math.max(0,i-1);j<=Math.min(score.cues.length-1,i+2);j++)
-      drawCue(score.cues[j],j,cam,t);
+      drawCue(score.cues[j],j,cam,t,level);
     ctx.restore();
     const wave=[];
-    for(let j=0;j<=32;j++){
-      const amp=bins?.length?Math.abs(bins[floor(j*(bins.length-1)/32)]-128):0;
-      wave.push({x:(j-16)*4.62,y:height*.333/scale+(j%2?1:-1)*Math.min(24,.6+amp*.25)});
+    for(let j=0;j<=96;j++){
+      let peak=0;
+      if(bins?.length){
+        const end=Math.ceil((j+1)*bins.length/97);
+        for(let b=floor(j*bins.length/97);b<end;b++){
+          const value=bins[b]-128;
+          if(Math.abs(value)>Math.abs(peak))peak=value;
+        }
+      }
+      const envelope=sin(pi*j/96)**.55;
+      wave.push({x:(j-48)*1.39,y:height*.395/scale+envelope*18*Math.tanh(peak/54)});
     }
-    stroke(wave,.9,1.13);
+    stroke(wave,.86,.79);
   }
 
   // Only a deliberate selection enters this mode. Carry it across songs, not launches.
@@ -365,7 +486,7 @@
     visible('player');
     const time=window.getAdjustedLyricPlaybackTime?.(a.currentTime)??a.currentTime;
     if(!resize() && previous===time)return;
-    draw(score,time,window.analyser?window.timeDomainData:null);
+    draw(score,time,!a.paused&&window.analyser?window.timeDomainData:null);
     previous=time;
   }
   function update(){
