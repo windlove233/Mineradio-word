@@ -174,9 +174,18 @@
       const slot=slotFor(j,group.length);
       v.fit=Math.min(slot===4?1.35:1.14,[305,134,192,276,231][slot]/v.extent,
         [73,80,52,55,53][slot]/v.block);
-      // Reserve a closer, readable size while this line is in focus.
-      v.close=Math.max(v.fit,Math.min(1.13,208/v.extent,81/v.block));
-      v.foreground=j>0&&slot!==4&&(j%2===1||group[j-1].fit<.86);
+      const index=j-(group.length-5);
+      // Back-project the final composition once. Every shot sees the same
+      // world objects, including when the camera passes a nearby line.
+      const z=[-422,-360,-258,-171,-45,61,144,0][index+3];
+      const unit=1+z/600;
+      const [x,y]=index<0?leadIn[slot]:stops[slot];
+      if(index<0)v.fit=Math.min(1.16,(slot===1?154:214)/v.extent,80/v.block);
+      const pt=(a,b)=>({x:a*unit,y:b*unit,z});
+      const bar=slot===4?null:bars[slot];
+      const ends=bar?[pt(bar[0]+x-stops[slot][0],bar[1]+y-stops[slot][1]),
+        pt(bar[2]+x-stops[slot][0],bar[3]+y-stops[slot][1])]:null;
+      v.plane={...pt(x,y),size:v.fit*unit,slot,unit,ends};
     });
     return {cues,position,duration,frames};
   }
@@ -288,7 +297,7 @@
     return cam;
   }
   function project(cam,p) {
-    const k=420/(p.z-cam.z);
+    const k=(cam.lens??420)/(p.z-cam.z);
     return {x:(p.x-cam.x)*k,y:(p.y-cam.y)*k,k};
   }
   function rearLimit(cues,cam,w,h){
@@ -312,9 +321,11 @@
   // Follow sung phrases, including any lead-in before the final five.
   const order=[1,0,2,3]; // left, top, right, bottom
   const slotFor=(j,count)=>j===count-1?4:order[j%4];
+  const bars=[[-298,-166,166,-166],[-264,-192,-264,79],[273,-113,273,200],[-204,162,303,162]];
+  const leadIn=[[60,-71],[-38,-47],[86,33],[-41,82]];
   const stops=[[43,-114],[-177,-35],[148,-8],[-55,122],[21,50]];
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={nearPose,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   if(document.getElementById('flowlyrics-stage'))return;
@@ -506,7 +517,7 @@
     lettering(v,age,alpha,defocus,v.gap);
     ctx.restore();
   }
-  function lettering(v,age,alpha,defocus,gap,paint=ctx){
+  function lettering(v,age,alpha,defocus,gap,depthBlur=0,paint=ctx){
     const block=v.main.height+(v.translation?v.sub.height+gap:0);
     for(const [row,sub] of [[v.main,false],[v.sub,true]]){
       let font='';
@@ -518,12 +529,12 @@
         paint.globalAlpha=alpha*a*(sub?.88:1);
         const face=glyph.font+'px '+v.style[+sub];
         if(font!==face)paint.font=font=face;
-        const blur=v.memory?0:scale*(defocus*1.65+(1-a)*1.45);
+        const blur=scale*(depthBlur+(v.memory?0:defocus*1.65+(1-a)*1.45));
         const filter=blur>.45?'blur('+Math.round(blur*2)/2+'px)':'none';
         if(paint.filter!==filter)paint.filter=filter;
         const y=glyph.y-block/2+glyph.font*.56+(sub?v.main.height+gap:0);
         const x=glyph.x*(1+.018*breathe),baseline=y+2*(1-a)-breathe*.55;
-        if(paint===ctx&&!defocus&&a===1&&glyph.ch.trim()){
+        if(paint===ctx&&!depthBlur&&!defocus&&a===1&&glyph.ch.trim()){
           paint.strokeStyle='#f7f9f5';paint.lineWidth=1.55;paint.strokeText(glyph.ch,x,baseline);
         }
         paint.fillText(glyph.ch,x,baseline);
@@ -531,7 +542,7 @@
     }
   }
 
-  const bars=[[-298,-166,166,-166],[-264,-192,-264,79],[273,-113,273,200],[-204,162,303,162]];
+
   function nearestBeat(beats,target,offset=0){
     if(!beats?.length)return target;
     const at=i=>(typeof beats[i]==='number'?beats[i]:beats[i]?.time)+offset;
@@ -547,7 +558,7 @@
   function frameShot(score,t,w,h,beats,offset=0){
     const scene=score.frames.find(f=>t>=f.start-.68&&t<f.end);
     if(!scene)return null;
-    const {group,start,end}=scene,last=group.at(-1),extra=group.length-5;
+    const {group,start,end}=scene,last=group.at(-1);
     const enter=start===0?1:smooth((t-start+.68)/.66);
     const exit=last===score.cues.at(-1)?0:smooth(1-(end-t)/Math.min(.68,last.span*.26));
     const opacity=enter*(1-exit);
@@ -568,109 +579,131 @@
       const wide=Math.min(w/640,h/448);
       const pull=slot===4?smooth((t-beat+.12)/Math.max(.92,v.span*.78)):0;
       const dir=j%2?-1:1;
-      const [cx,cy]=stops[slot];
-      const x=slot===4?8*(1-pull):cx+dir*(q-.5)*8+(j<extra?dir*35:0);
-      const y=slot===4?13*(1-pull):cy+(q-.5)*4+(j<extra?dir*24:0);
-      // Interpolate magnification logarithmically so the pull slows into its hold.
+      const plane=v.plane;
       const travel=clamp((still-beat)/1.2,.6,1);
       const reveal=clamp(v.span/1.9,.66,1);
+      const approach=clamp(1.05/v.fit,1,1.38);
       const zoom=slot===4?wide*Math.pow(1.86,reveal*(1-pull)):
-        [1.22,1.18,1.23,1.20][slot]*Math.pow(1.24,dir*travel*(q-.5));
-      layers.push({j,slot,x,y,zoom,pull,clock,weight});
+        [1.22,1.18,1.23,1.20][slot]*approach*Math.pow(1.24,dir*travel*(q-.5));
+      // Fixed lens throughout a shot. Dolly in Z instead of resizing text.
+      const lens=wide*600,distance=lens*plane.unit/zoom;
+      const x=slot===4?8*(1-pull):plane.x*.9+dir*(q-.5)*8;
+      const y=slot===4?13*(1-pull):plane.y*.92+(q-.5)*4;
+      const z=plane.z-distance;
+      layers.push({j,slot,x,y,z,lens,distance,zoom,pull,clock,weight});
       focus=Math.max(focus,4*weight*(1-weight));
     }
     const center=key=>layers.reduce((n,a)=>n+a[key]*a.weight,0);
     return {group,layers,time:t,x:center('x'),y:center('y'),zoom:center('zoom'),pull:center('pull'),opacity,focus};
   }
-  // A nearer plane moves faster than the focused line. Its lettering never
-  // changes size in view. The smaller copy returns only after this one clears.
-  function nearPose(v,t,w,h){
-    const span=Math.min(3.6,v.span),age=t-v.t;
-    const q=smooth((age+.2)/span);
-    const alpha=.48*smooth((age+.12)/.31)*(1-smooth((age/span-.54)/.33));
-    return {alpha,x:w*(.405-.095*q),y:h*(.342-.09*q),q};
+  function projectPlane(cam,plane){
+    const depth=plane.z-cam.z;
+    if(depth<=20)return null;
+    const p=project(cam,plane);
+    // Circle of confusion is proportional to the difference in inverse depth.
+    // Stop down for the final wide view so the whole arrangement is sharp.
+    const coc=cam.lens*Math.abs(1/depth-1/cam.distance)*(1-cam.pull);
+    return {...p,depth,size:p.k*plane.size,blur:Math.min(5,coc*3.8),
+      visibility:smooth((depth-20)/55)};
   }
-  const nearInk=document.createElement('canvas');
-  const nearSoft=document.createElement('canvas');
-  let cachedCue=null;
-  function drawNear(old,v,t,opacity){
-    const pos=nearPose(v,t,width,height);
-    if(pos.alpha<.002||!old)return;
-    // Cache only one out-of-focus plane, never a full-size texture per line.
-    const resolution=3,pad=12;
-    if(cachedCue!==old){
-      nearInk.width=nearSoft.width=Math.ceil((old.extent+pad*2)*resolution);
-      nearInk.height=nearSoft.height=Math.ceil((old.block+pad*2)*resolution);
-      const c=nearInk.getContext('2d');
-      c.setTransform(resolution,0,0,resolution,nearInk.width/2,nearInk.height/2);
-      c.textAlign='center';c.textBaseline='middle';c.fillStyle='#292535';
-      lettering(old,old.span+1,1,0,2,c);
-      const blur=nearSoft.getContext('2d');
-      blur.filter='blur(2.6px)';blur.drawImage(nearInk,0,0);
-      cachedCue=old;
+  // Cache a small blur pyramid in object space. The current camera chooses
+  // the two surrounding levels; no screen coordinates are stored here.
+  const textures=new Map();
+  function drawPast(v,p,alpha){
+    const pad=14,density=2.5;
+    let levels=textures.get(v);
+    if(!levels){
+      if(textures.size>=8)textures.delete(textures.keys().next().value);
+      const base=document.createElement('canvas');
+      base.width=Math.ceil((v.extent+pad*2)*density);
+      base.height=Math.ceil((v.block+pad*2)*density);
+      const c=base.getContext('2d');
+      c.setTransform(density,0,0,density,base.width/2,base.height/2);
+      c.textAlign='center';c.textBaseline='middle';c.fillStyle='#34343c';
+      lettering(v,v.span+1,1,0,2,0,c);
+      levels=[base];textures.set(v,levels);
     }
-    const k=Math.max(scale*2.6,Math.min(scale*5.6,width*.68/old.extent));
-    const ratio=k/resolution;
-    const right=pos.x+pad*k,bottom=pos.y+pad*k;
-    const w=nearSoft.width*ratio,h=nearSoft.height*ratio;
-    ctx.save();ctx.setTransform(1,0,0,1,0,0);
-    ctx.globalAlpha=opacity*pos.alpha;
-    ctx.drawImage(nearSoft,right-w,bottom-h,w,h);
-    ctx.restore();
+    const sigma=clamp(p.blur/p.size,0,3.75);
+    const level=Math.sqrt(sigma/.15),lo=floor(level);
+    for(const n of [lo,lo+1]){
+      const weight=1-Math.abs(level-n);
+      if(weight<.001)continue;
+      if(!levels[n]){
+        const img=document.createElement('canvas');
+        img.width=levels[0].width;img.height=levels[0].height;
+        const c=img.getContext('2d');
+        c.filter='blur('+(n*n*.15*density)+'px)';
+        c.drawImage(levels[0],0,0);
+        levels[n]=img;
+      }
+      const img=levels[n],w=img.width/density,h=img.height/density;
+      ctx.globalAlpha=weight*alpha;
+      ctx.drawImage(img,-w/2,-h/2,w,h);
+    }
   }
   function drawFrame(shot){
-    for(const layer of shot.layers)drawPlate(shot,layer);
-  }
-  function drawPlate(shot,layer){
-    const {group}=shot,extra=group.length-5;
-    const {x,y,zoom,pull,clock:t,weight,slot}=layer;
-    const opacity=shot.opacity*weight;
-    const current=group[layer.j];
-    ctx.save();ctx.scale(zoom,zoom);ctx.translate(-x,-y);
-    ctx.lineCap='butt';ctx.strokeStyle='#222128';
-    const first=layer.j<extra?layer.j:extra;
-    for(let j=first;j<=Math.min(layer.j,group.length-2);j++){
-      const i=slotFor(j,group.length);
-      const [ax,ay,bx,by]=bars[i];
-      const v=group[j],q=smooth((t-v.t+.44)/.78);
-      if(q>0)stroke([{x:ax,y:ay},{x:mix(ax,bx,q),y:mix(ay,by,q)}],opacity*(.72+.17*q),[2.1,2.7,1.85,2.36][i]);
-    }
-    for(let j=first;j<=layer.j;j++){
-      const i=slotFor(j,group.length),v=group[j];
-      const age=shot.time-v.t;
-      if(age<-.32)continue;
-      const fade=smooth((age/v.span-.55)/.47);
-      // Do not show the wide copy while the foreground or close view is visible.
-      if(j<layer.j&&slot!==4&&(v.fit!==v.close||current.foreground&&j===layer.j-1))continue;
-      const light=i===4?1:mix(j===layer.j?1-.22*fade:.35,.81,pull);
-      const revealWide=slot===4&&j<layer.j&&v.close!==v.fit?
-        smooth((shot.time-current.t-.38)/.32):1;
-      const alpha=opacity*light*revealWide*smooth((age+.055)/.25);
-      const [cx,cy]=stops[i];
-      const {extent,block}=v;
-      const size=j===layer.j?v.close:v.fit;
-      const inset=i===1&&j===layer.j?Math.max(0,extent*size/2-73):0;
-      ctx.save();ctx.translate(cx+inset,cy);ctx.scale(size,size);
-      if(i<4&&j===layer.j&&age<v.span){
-        const vertical=i===0;
-        const beat=v.span*.16;
-        const away=1-smooth((age/v.span-.42)/.24);
-        ctx.fillStyle='#151318';
-        for(let n=0;n<4;n++){
-          const onset=v.words[n]?v.words[n].t-v.t:n*beat;
-          const amount=smooth((age+.29-Math.min(n*beat,onset))/.16);
-          const dx=vertical?Math.min(extent/2+22,140):(n-1.5)*18;
-          const dy=vertical?(n-1.5)*17:-block*.5-16;
-          ctx.beginPath();ctx.globalAlpha=opacity*away*amount;
-          ctx.arc(dx,dy,4.1*amount,0,pi*2);ctx.fill();
-        }
+    for(const camera of shot.layers){
+      const {group}=shot;
+      const objects=[];
+      for(let j=0;j<=camera.j;j++){
+        const v=group[j],p=projectPlane(camera,v.plane);
+        if(!p)continue;
+        // Intro lines recede before their slot is reused for the final five.
+        const life=j<group.length-5?1-smooth((shot.time-v.t-v.span)/Math.min(2.1,v.span)) : 1;
+        if(life>0)objects.push({j,v,p,life});
       }
-      ctx.fillStyle=i===4?'#16171c':'#34343c';
-      if(alpha>0)lettering(v,age,alpha,0,2);
-      ctx.restore();
+      objects.sort((a,b)=>b.p.depth-a.p.depth);
+      for(const {j,v,p,life} of objects){
+        const opacity=shot.opacity*camera.weight*life*p.visibility;
+        const {ends,slot}=v.plane;
+        const active=j===camera.j;
+        const age=shot.time-v.t;
+        const light=active?1:mix(.55,.81,camera.pull);
+        const blur=p.blur*scale;
+        ctx.save();
+        if(ends){
+          const a=project(camera,ends[0]),b=project(camera,ends[1]);
+          const q=smooth((camera.clock-v.t+.44)/.78);
+          ctx.lineCap='butt';ctx.strokeStyle='#222128';
+          if(q>0){
+            const pts=[a,{x:mix(a.x,b.x,q),y:mix(a.y,b.y,q)}];
+            const width=[2.1,2.7,1.85,2.36][slot]*p.k*v.plane.unit;
+            const strength=opacity*(active?.86:mix(.46,.88,camera.pull));
+            if(blur<.5)stroke(pts,strength,width);
+            else for(const r of [1,2.5,4.25]){
+              const spread=width+r*p.blur;
+              stroke(pts,strength*.4*width/spread,spread);
+            }
+          }
+        }
+        const {extent,block}=v;
+        if(age>=-.32&&Math.abs(p.x)<width/scale*.5+p.size*(extent/2+30)&&
+            Math.abs(p.y)<height/scale*.52+p.size*(block/2+30)){
+          ctx.translate(p.x,p.y);ctx.scale(p.size,p.size);
+          if(slot<4&&active&&age<v.span){
+            const vertical=slot===0;
+            const beat=v.span*.16;
+            const away=1-smooth((age/v.span-.42)/.24);
+            ctx.fillStyle='#151318';
+            for(let n=0;n<4;n++){
+              const onset=v.words[n]?v.words[n].t-v.t:n*beat;
+              const amount=smooth((age+.29-Math.min(n*beat,onset))/.16);
+              const dx=vertical?Math.min(extent/2+22,140):(n-1.5)*18;
+              const dy=vertical?(n-1.5)*17:-block*.5-16;
+              ctx.beginPath();ctx.globalAlpha=opacity*away*amount;
+              ctx.arc(dx,dy,4.1*amount,0,pi*2);ctx.fill();
+            }
+          }
+          ctx.fillStyle=slot===4?'#16171c':'#34343c';
+          const alpha=opacity*light*smooth((age+.055)/.25);
+          if(alpha>0){
+            if(!active&&age>=v.span)drawPast(v,p,alpha);
+            else lettering(v,age,alpha,0,2,p.blur);
+          }
+        }
+        ctx.restore();
+      }
     }
-    ctx.restore();
-    if(current.foreground)drawNear(group[layer.j-1],current,shot.time,opacity);
   }
   function framePaper(shot,t){
     const phase=smooth((t-shot.group[0].t)/(shot.group.at(-3).t-shot.group[0].t));
@@ -900,6 +933,7 @@
     if(source!==lyrics||length!==lyrics.length||track!==song||media!==a||
         token!==window.trackSwitchToken||duration!==seconds){
       const usable=lyrics.filter(v=>v && !window.isNoLyricText?.(v.text));
+      textures.clear();
       score=plan(usable,song.name||song.title,song.artist,seconds);
       source=lyrics;length=lyrics.length;track=song;media=a;
       token=window.trackSwitchToken;duration=seconds;previous=undefined;

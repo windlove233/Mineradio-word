@@ -214,7 +214,7 @@
    audio.currentTime=samples[11];await tick();
    check(stage.toDataURL()===wideFrame,'return to full five-line composition');
    audio.currentTime=samples[7];await tick();
-   check(!stage.hidden&&stage.toDataURL()===nearFrame,'foreground cache rebuilt on seek');
+   check(!stage.hidden&&stage.toDataURL()===nearFrame,'spatial projection restored on seek');
    window.currentIdx=-1;await tick();check(stage.hidden,'idle');
    report.pass=true;
  }catch(e){report.error=String(e.stack);report.body=document.body.className}

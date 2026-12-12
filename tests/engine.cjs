@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {nearPose,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,trail,camera,project}=require('../flowlyrics.js');
+const {projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,trail,camera,project}=require('../flowlyrics.js');
 const rows=[.24,1.43,2,3,4.2,4.32,9,17,25,40].map((t,i)=>({t,text:i%2?'天色很美':'A quiet evening',translation:'译文'}));
 rows[0].words=[{t:.24,d:.88,c0:0,c1:1}];
 const score=plan(rows,'Song','Artist',45);
@@ -132,17 +132,49 @@ for(const span of [1.25,1.66,3,4.8]){
 const dense=plan(Array.from({length:20},(_,i)=>({t:3*i,
  text:'One last light in the distance behind us',translation:'身后远处的最后一盏灯'})),'','',60);
 const plates=dense.frames[0].group;
-assert.ok(plates.some(v=>v.close>v.fit));
-for(const v of plates){
- assert.ok(v.fit>0&&v.fit<=v.close);
- if(!v.foreground)continue;
- const entry=nearPose(v,v.t+.3,1280,800),leaving=nearPose(v,v.t+1.7,1280,800);
- assert.ok(entry.x>leaving.x&&entry.y>leaving.y&&entry.y<800*.35);
- assert.ok(entry.alpha>0&&nearPose(v,v.t+v.span,1280,800).alpha===0);
+assert.equal(new Set(plates.map(v=>v.plane.z)).size,plates.length);
+const original=JSON.stringify(plates.map(v=>v.plane));
+const all=plates.slice(-5);
+for(const [i,v] of all.entries()){
+ const shot=frameShot(dense,v.t+.47,496,310);
+ const cam=shot.layers[0];
+ const focused=projectPlane(cam,v.plane);
+ assert.ok(focused&&focused.blur<1e-8,'focus plane is sharp');
+ assert.ok(Math.abs(focused.size-cam.zoom*v.fit)<1e-8);
+ const shifted={...cam,x:cam.x+9};
+ for(const old of all.slice(0,i)){
+   const near=projectPlane(cam,old.plane);
+   if(!near)continue;
+   const moved=projectPlane(shifted,old.plane);
+   assert.ok(Math.abs(near.x-moved.x-9*cam.lens/near.depth)<1e-8);
+   assert.ok(near.blur>0);
+   if(near.depth<focused.depth)assert.ok(near.x-moved.x>9*focused.k);
+   if(old.plane.ends){
+     for(const end of old.plane.ends)assert.equal(project(cam,end).k,near.k);
+   }
+ }
+ assert.equal(projectPlane({...cam,z:v.plane.z},v.plane),null);
 }
+const farShot=frameShot(dense,all.at(-1).t+2.56,496,310).layers[0];
+for(const v of all){
+ const p=projectPlane(farShot,v.plane);
+ assert.equal(p.blur,0);
+ assert.ok(Math.abs(p.size-v.fit*farShot.zoom)<1e-8);
+}
+assert.equal(JSON.stringify(plates.map(v=>v.plane)),original);
+const clip=plan(Array.from({length:15},(_,i)=>({t:2*i,text:'Across the sky',translation:'划过天空'})),'','',30);
+const positions=new Set();
+for(const [j,v] of clip.frames[0].group.entries()){
+ const cam=frameShot(clip,v.t+.55,496,310).layers[0];
+ if(j){
+   const p=projectPlane(cam,clip.frames[0].group[j-1].plane);
+   if(p)positions.add(Math.sign(p.x)+','+Math.sign(p.y));
+ }
+}
+assert.ok(positions.size>=3,'previous words are not pinned to one corner');
 const frozen=trail(score.cues,1.73);
 const pose=camera(score,2.6);
 camera(score,24);
 assert.deepEqual(camera(score,2.6),pose);
 assert.deepEqual(trail(score.cues,1.73),frozen);
-console.log('PASS: 10800 framing checks, 5760 scene and turn frames, seeks, rear clipping, English, Chinese, translations, word timing, sustained vocals, interludes and fallback');
+console.log('PASS: 10800 framing checks, 5760 scene and turn frames, seeks, rear clipping, English, Chinese, translations, word timing, sustained vocals, interludes, perspective, parallax, depth of field and fallback');
