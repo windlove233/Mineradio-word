@@ -295,6 +295,9 @@
     for(const n of bins)sum+=(n-128)**2;
     return Math.tanh(Math.sqrt(sum/bins.length)/44);
   }
+  // Follow sung phrases, including any lead-in before the final five.
+  const order=[1,0,2,3]; // left, top, right, bottom
+  const slotFor=(j,count)=>j===count-1?4:order[j%4];
   const stops=[[43,-114],[-177,-35],[148,-8],[-55,122],[21,50]];
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
     module.exports={nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
@@ -539,7 +542,7 @@
     const layers=[];
     let focus=0;
     for(let j=0;j<group.length;j++){
-      const v=group[j],slot=Math.max(0,j-extra);
+      const v=group[j],slot=slotFor(j,group.length);
       const beat=nearestBeat(beats,v.t,offset);
       const next=group[j+1]?nearestBeat(beats,group[j+1].t,offset):end;
       const ramp=at=>smooth((t-at+.47)/.72);
@@ -549,13 +552,16 @@
       const clock=Math.min(t,still);
       const q=smooth((clock-beat)/Math.max(.3,still-beat));
       const wide=Math.min(w/640,h/448);
-      const pull=slot===4?smooth((t-beat+.12)/Math.max(.75,v.span*.78)):0;
+      const pull=slot===4?smooth((t-beat+.12)/Math.max(.92,v.span*.78)):0;
       const dir=j%2?-1:1;
       const [cx,cy]=stops[slot];
       const x=slot===4?8*(1-pull):cx+dir*(q-.5)*8+(j<extra?dir*35:0);
       const y=slot===4?13*(1-pull):cy+(q-.5)*4+(j<extra?dir*24:0);
-      const zoom=slot===4?wide*(1+.18*(1-pull)):
-        [1.22,1.14,1.18,1.16][slot]*(1+dir*.036*(q-.5));
+      // Interpolate magnification logarithmically so the pull slows into its hold.
+      const travel=clamp((still-beat)/1.2,.6,1);
+      const reveal=clamp(v.span/1.9,.66,1);
+      const zoom=slot===4?wide*Math.pow(1.86,reveal*(1-pull)):
+        [1.22,1.18,1.23,1.20][slot]*Math.pow(1.24,dir*travel*(q-.5));
       layers.push({j,slot,x,y,zoom,pull,clock,weight});
       focus=Math.max(focus,4*weight*(1-weight));
     }
@@ -567,18 +573,19 @@
   }
   function drawPlate(shot,layer){
     const {group}=shot,extra=group.length-5;
-    const {x,y,zoom,pull,clock:t,weight,slot}=layer;
+    const {x,y,zoom,pull,clock:t,weight}=layer;
     const opacity=shot.opacity*weight;
     ctx.save();ctx.scale(zoom,zoom);ctx.translate(-x,-y);
     ctx.lineCap='butt';ctx.strokeStyle='#222128';
-    for(const [i,[ax,ay,bx,by]] of bars.entries()){
-      if(i>slot)break;
-      const v=group[i?i+extra:0],q=smooth((t-v.t+.44)/.78);
+    const first=layer.j<extra?layer.j:extra;
+    for(let j=first;j<=Math.min(layer.j,group.length-2);j++){
+      const i=slotFor(j,group.length);
+      const [ax,ay,bx,by]=bars[i];
+      const v=group[j],q=smooth((t-v.t+.44)/.78);
       if(q>0)stroke([{x:ax,y:ay},{x:mix(ax,bx,q),y:mix(ay,by,q)}],opacity*(.72+.17*q),[2.1,2.7,1.85,2.36][i]);
     }
-    const first=layer.j<extra?layer.j:extra;
     for(let j=first;j<=layer.j;j++){
-      const i=Math.max(0,j-extra),v=group[j];
+      const i=slotFor(j,group.length),v=group[j];
       const age=shot.time-v.t;
       if(age<-.32)continue;
       const fade=smooth((age/v.span-.55)/.47);

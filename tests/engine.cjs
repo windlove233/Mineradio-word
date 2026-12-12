@@ -98,11 +98,24 @@ for(const span of [1.25,1.66,3,4.8]){
      const old=previous?.layers.find(a=>a.j===layer.j);
      if(!old)continue;
      assert.ok(Math.hypot(layer.x-old.x,layer.y-old.y)<.55,'only micro movement');
-     assert.ok(Math.abs(layer.zoom-old.zoom)<.006,'gentle changes of scale');
+     assert.ok(Math.abs(Math.log(layer.zoom/old.zoom))<.014,'less than 1.4% magnification change per 60 Hz frame');
    }
    focus=Math.max(shot.focus,focus);previous=shot;
  }
  assert.ok(focus>.98);
+ const seen=new Set();
+ for(const [j,cue] of frame.group.entries()){
+   const start=at(cue.t).layers.find(l=>l.j===j);
+   const finish=at(cue.t+span*.88).layers.find(l=>l.j===j);
+   if(j===frame.group.length-1){
+     assert.ok(start.zoom/finish.zoom>1.45,'visible wide reveal');
+   }else{
+     assert.equal([1,2].includes(start.slot),j%2===0,'vertical then horizontal');
+     if(j>=frame.group.length-5)seen.add(start.slot);
+     assert.ok(Math.abs(Math.log(finish.zoom/start.zoom))>.12,'visible push and pull');
+   }
+ }
+ assert.equal(seen.size,4);
  for(const cue of frame.group.slice(1)){
    const held=t=>at(t).layers[0];
    assert.equal(held(cue.t-.44).clock,held(cue.t-.18).clock);
