@@ -143,7 +143,7 @@
     p.z-=418+29*cos(u*3.5+t*.45)+78*sin(u*Math.PI)**2*cos(u*2.3);
     p.y+=4*sin(t*.64)+12*sin(u*Math.PI*2);
     if(score.cues[0].solo)p.x+=13*sin(t*.21);
-    p.roll=.009*sin(t*.48)+.104*sin(u*Math.PI)**2*sin(u*2.5);
+    p.roll=0; // Keep the horizon level, including during transitions.
     p.u=u;
     // Independent, strictly ordered lead. Side-to-side distance changes with phrasing.
     p.head=mix(u,score.position(t+.29),.65)+.39+.075*sin(3.7*u)+.06*smooth(t/8);
@@ -335,7 +335,7 @@
     ctx.setTransform(scale,0,0,scale,width/2,height*.485);
     ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineCap=ctx.lineJoin='round';
     ctx.textAlign='center';ctx.textBaseline='middle';
-    ctx.save();ctx.rotate(cam.roll);
+    ctx.save();
     drawTrail(score.cues,cam);
     const i=floor(cam.u),level=energy(bins);
     for(let j=Math.max(0,i-1);j<=Math.min(score.cues.length-1,i+2);j++)

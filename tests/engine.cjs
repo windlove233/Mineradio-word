@@ -27,6 +27,7 @@ for(const ratio of [9/16,1,16/9,32/9]){
  let head=-Infinity;
  for(let frame=0;frame<2700;frame++){
    const c=camera(score,frame/60);
+   assert.equal(c.roll,0,'camera stays level');
    assert.ok(c.head>=head);head=c.head;
    const width=310*Math.max(1,ratio);
    const rear=project(c,trail(score.cues,Math.floor((c.u-(width+220)/258)*96)/96));
