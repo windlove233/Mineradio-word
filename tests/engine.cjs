@@ -1,4 +1,8 @@
 const assert=require('node:assert/strict');
+const {lyricTime}=require('../flowlyrics.js');
+assert.equal(lyricTime(0),0);
+assert.equal(lyricTime(5),4.9);
+assert.equal(lyricTime(5,.1),5);
 const {projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,trail,camera,project}=require('../flowlyrics.js');
 const rows=[.24,1.43,2,3,4.2,4.32,9,17,25,40].map((t,i)=>({t,text:i%2?'天色很美':'A quiet evening',translation:'译文'}));
 rows[0].words=[{t:.24,d:.88,c0:0,c1:1}];

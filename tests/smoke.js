@@ -40,6 +40,7 @@
      check(reachable(node),'hover '+(node.id||node.dataset.preset));
    };
    const mode=el('flowlyrics-preset'),grid=el('preset-grid');
+   check(!el('flowlyrics-export'),'no export in native mode');
    const openLab=async()=>{
      move(innerWidth-50,innerHeight-50);await wait(420);
      const fab=el('fx-fab').getBoundingClientRect();
@@ -85,6 +86,7 @@
    await hover(mode);
    mode.click();await tick();
    check(!stage.hidden&&mode.classList.contains('active')&&grid.querySelectorAll('.active').length===1,'select floating preset');
+   check(el('flowlyrics-export')?.closest('[data-fx-page="system"]'),'export in system tab');
    await leaveLab();
    check(reachable(document.querySelector('[data-window-action="close"]')),'window controls');
    move(1,innerHeight/2);await wait(580);
@@ -96,10 +98,15 @@
    check(reachable(el('progress-bar'))&&reachable(el('play-btn')) ,'bottom edge restores playback controls');
    const before=a.currentTime;
    await openLab();
+   const oldTab=fxPanelTab;
+   el('fx-console-tab-system').click();await tick();
+   check(reachable(el('flowlyrics-export').querySelector('button')),'export reachable in system');
+   setFxPanelTab(oldTab);await tick();
    const original=grid.querySelector('.preset-card');
    await hover(original);
    original.click();await tick();
    check(stage.hidden&&!a.paused&&a.currentTime>=before&&original.classList.contains('active'),'native preset restores playback');
+   check(!el('flowlyrics-export'),'export removed on preset change');
    mode.click();await tick();
    refreshPresetGrid();await tick();
    check(mode.classList.contains('active')&&grid.querySelectorAll('.active').length===1,'native highlight refresh');
@@ -190,7 +197,7 @@
    window.lyricsLines=['All these years','We were young','The road ahead','A quiet Sunday','A letter in my hand','I hear you calling','Take me home','To the river','We meet again','Before dawn','Where we began','Goodnight'].map((text,i)=>({
      t:i*1.66,text,translation:['那些年','我们还年轻','前方的路','安静的星期天','手中的信','我听见你的呼唤','带我回家','去河边','我们再相逢','天亮之前','故事开始的地方','晚安'][i]
    }));
-   const samples=[1,4.5,5.9,6.98,8.25,9.55,10.8,12.6,14.2,15.8,16.88,17.81,18.8,19.28,19.98];
+   const samples=[1,4.5,5.9,6.98,8.25,9.55,10.8,12.6,14.2,15.8,16.88,17.91,18.8,19.28,19.98];
    let memoryFrame,wideFrame,nearFrame;
    for(const [i,time] of samples.entries()){
      audio.currentTime=time;await tick();
@@ -215,6 +222,27 @@
    check(stage.toDataURL()===wideFrame,'return to full five-line composition');
    audio.currentTime=samples[7];await tick();
    check(!stage.hidden&&stage.toDataURL()===nearFrame,'spatial projection restored on seek');
+   const button=el('flowlyrics-export').querySelector('button');
+   const status=el('flowlyrics-export').querySelector('[role=status]');
+   button.click();button.click();await wait(250);
+   check(status.textContent.includes('已取消'),'cancel export');
+   const short=buffer.slice(0,44+16000*2+8000),header=new DataView(short);
+   header.setUint32(4,short.byteLength-8,true);header.setUint32(40,short.byteLength-44,true);
+   const songNow=playQueue[currentIdx],originalUrl=songNow.localUrl;
+   songNow.localUrl=URL.createObjectURL(new Blob([short],{type:'audio/wav'}));
+   const capture=new Promise(resolve=>document.addEventListener('click',function intercept(e){
+     if(!e.target.download)return;
+     e.preventDefault();document.removeEventListener('click',intercept,true);
+     resolve(fetch(e.target.href).then(r=>r.blob()));
+   },true));
+   const timeBefore=audio.currentTime;
+   button.click();
+   const blob=await Promise.race([capture,wait(65000).then(()=>{throw Error(status.textContent)})]);
+   URL.revokeObjectURL(songNow.localUrl);songNow.localUrl=originalUrl;
+   check(blob.size>20000&&audio.paused&&timeBefore===audio.currentTime,'offline export with unchanged playback');
+   report.movie=await new Promise(resolve=>{
+     const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.readAsDataURL(blob);
+   });
    window.currentIdx=-1;await tick();check(stage.hidden,'idle');
    report.pass=true;
  }catch(e){report.error=String(e.stack);report.body=document.body.className}

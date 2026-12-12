@@ -328,225 +328,6 @@
   const bars=[[-298,-166,166,-166],[-264,-192,-264,79],[273,-113,273,200],[-204,162,303,162]];
   const leadIn=[[60,-71],[-38,-47],[86,33],[-41,82]];
   const stops=[[43,-114],[-177,-35],[148,-8],[-55,122],[21,50]];
-  if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
-  }
-
-  if(document.getElementById('flowlyrics-stage'))return;
-  const canvas=document.createElement('canvas');
-  canvas.id='flowlyrics-stage';
-  canvas.setAttribute('aria-hidden','true');
-  canvas.style.cssText='position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:3;display:none';
-  // The desktop shell is transformed and therefore creates its own stacking context.
-  // Mount next to the native stage so the shell's controls stay above the artwork.
-  const nativeStage=document.getElementById('canvas-container');
-  const bar=document.getElementById('bottom-bar');
-  if(!nativeStage||!bar)return;
-  nativeStage.after(canvas);
-  const ctx=canvas.getContext('2d',{alpha:false});
-  if(!ctx){canvas.remove();return;}
-  const ink='#1e3036';
-  const pi=Math.PI;
-  let width,height,scale,paper;
-  const diffusion=document.createElement('canvas');
-  const soft=diffusion.getContext('2d');
-  const channels=document.createElement('canvas');
-  const rgb=channels.getContext('2d');
-  const fog=document.createElement('canvas');
-  fog.width=96;fog.height=64;
-  const grain=fog.getContext('2d');
-  // A fixed, low-resolution texture gives the frame scene a cloudy paper edge.
-  for(let y=0;y<64;y++)for(let x=0;x<96;x++){
-    const n=sin(x*127.1+y*311.7)*43758.5453;
-    grain.fillStyle='rgba(106,79,94,'+((n-floor(n))*.13)+')';
-    grain.fillRect(x,y,1,1);
-  }
-  function resize() {
-    const ratio=Math.min(devicePixelRatio||1,2,2560/Math.max(1,innerWidth));
-    const w=Math.max(1,Math.round(innerWidth*ratio)),h=Math.max(1,Math.round(innerHeight*ratio));
-    if(w===width && h===height)return false;
-    canvas.width=width=w;canvas.height=height=h;
-    scale=Math.min(w,h)/310;
-    channels.width=Math.min(w,1440);
-    channels.height=Math.max(1,Math.round(h*channels.width/w));
-    diffusion.width=Math.max(1,Math.round(w/Math.max(3,scale*2.8)));
-    diffusion.height=Math.max(1,Math.round(h/Math.max(3,scale*2.8)));
-    paper=document.createElement('canvas');
-    paper.width=w;paper.height=h;
-    const c=paper.getContext('2d');
-    const g=c.createRadialGradient(w*.46,h*.41,0,w*.46,h*.41,Math.hypot(w,h)*.62);
-    g.addColorStop(0,'#fffaf0');g.addColorStop(.54,'#f7efde');g.addColorStop(1,'#dfcdb9');
-    c.fillStyle=g;c.fillRect(0,0,w,h);
-    const data=c.getImageData(0,0,w,h);
-    let seed=207;
-    for(let i=0;i<data.data.length;i+=4) {
-      seed=(Math.imul(seed,1664525)+1013904223)>>>0;
-      const delta=(seed>>>29)-3;
-      for(let j=0;j<3;j++) data.data[i+j]+=delta;
-    }
-    c.putImageData(data,0,0);return true;
-  }
-  function stroke(points,alpha,weight){
-    ctx.beginPath();
-    points.forEach(({x,y},i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
-    ctx.globalAlpha=clamp(alpha);ctx.lineWidth=weight;ctx.stroke();
-  }
-  function drawTrail(cues,cam,flow){
-    // Fade by distance along the stroke. A screen-space gradient would cut off
-    // the returning branch at a U-turn. Keep the tail invisible on wide screens.
-    const grid=72,rear=rearLimit(cues,cam,width/scale,height/scale);
-    for(const grey of [true,false]){
-      const tip=grey?cam.echo:cam.head;
-      const alpha=flow*(grey?.6:.8);
-      ctx.strokeStyle=grey?'#797c80':'#202125';
-      const at=u=>project(cam,trail(cues,u,grey));
-      let points=[at(rear)],last=0;
-      for(let n=floor(rear*grid)+1;n<=Math.ceil(tip*grid);n++){
-        const u=Math.min(tip,n/grid);
-        const fade=smooth((u-cam.u+3.8+width/scale/258)/1.16);
-        const opacity=Math.round(fade*18)/18;
-        points.push(at(u));
-        if(opacity!==last||u===tip){
-          const weight=grey?.64:.84;
-          // Taper only the last few projected pixels. A single continuous
-          // gradient here avoids overlapping round caps at the moving tip.
-          if(u===tip&&points.length>2){
-            const end=points.at(-1);
-            let k=points.length-2;
-            while(k>0&&Math.hypot(points[k].x-end.x,points[k].y-end.y)<24)k--;
-            const base=points[k];
-            if(k)stroke(points.slice(0,k+1),alpha,weight);
-            const brush=ctx.createLinearGradient(base.x,base.y,end.x,end.y);
-            const color=grey?'#797c80':'#202125';
-            brush.addColorStop(0,color);brush.addColorStop(.32,color+'ec');brush.addColorStop(1,color+'00');
-            ctx.strokeStyle=brush;
-            stroke(points.slice(k),alpha,weight);
-          }else stroke(points,alpha*(last+opacity)/2,weight);
-          points=[points.at(-1)];
-        }
-        last=opacity;
-      }
-    }
-    ctx.strokeStyle=ink;
-  }
-  function drawRecord(v,age,alpha,level){
-    // A time-driven miniature record works with local music, without artwork requests.
-    ctx.save();
-    ctx.translate(0,-v.height/2+v.discSpace*.44);
-    const open=smooth((age+.14)/.68);
-    const size=(.72+.28*open)*v.discSpace/72;
-    ctx.scale(size,size);
-    if(v.progressTime>0){
-      const end=-pi/2+2*pi*clamp(age/v.progressTime);
-      ctx.globalAlpha=alpha*open*.24;ctx.lineWidth=.42;
-      ctx.beginPath();ctx.arc(0,0,32,0,2*pi);ctx.stroke();
-      ctx.globalAlpha=alpha*open*.84;ctx.lineWidth=.75;
-      ctx.beginPath();ctx.arc(0,0,32,-pi/2,end);ctx.stroke();
-      ctx.beginPath();ctx.arc(32*cos(end),32*sin(end),1.55,0,pi*2);ctx.fill();
-    }
-    if(level>.01){
-      ctx.globalAlpha=alpha*open*level*.54;ctx.lineWidth=.55;
-      ctx.beginPath();ctx.arc(0,0,33+level*6,0,2*pi);ctx.stroke();
-    }
-    ctx.globalAlpha=alpha*open;
-    ctx.beginPath();ctx.arc(0,0,28,0,2*pi);ctx.fill();
-    ctx.rotate(age*.94);
-    ctx.strokeStyle='#deeff0';ctx.lineWidth=.46;
-    for(let r=12;r<27;r+=2){
-      ctx.globalAlpha=alpha*open*.23;
-      ctx.beginPath();ctx.arc(0,0,r,0,2*pi);ctx.stroke();
-      ctx.globalAlpha=alpha*open*.67;
-      ctx.beginPath();ctx.arc(0,0,r,-.42,.21);ctx.stroke();
-    }
-    ctx.globalAlpha=alpha*open;ctx.fillStyle='#e6c69e';
-    ctx.beginPath();ctx.arc(0,0,10,0,2*pi);ctx.fill();
-    ctx.fillStyle=ink;ctx.beginPath();ctx.arc(0,0,1.7,0,2*pi);ctx.fill();
-    ctx.beginPath();ctx.arc(0,-6,1,0,2*pi);ctx.fill();
-    ctx.restore();
-    ctx.translate(0,v.discSpace);
-  }
-  function drawCue(v,i,cam,t,level,flow) {
-    const p=project(cam,v), age=t-v.t, offset=Math.abs(i-cam.u);
-    const past=cam.u-i;
-    const echo=v.memory&&past>0?cam.album*(1-smooth((past-2.25)/1.12)):0;
-    const defocus=smooth((offset-.09)/.65)*(1-echo);
-    const flash=smooth((cam.u%12-5.64)/.66)*(1-smooth((cam.u%12-6.3)/.54));
-    const normal=(1-.81*defocus)*(1-smooth((offset-.64)/.29));
-    const held=echo*clamp(1-.34*past+.43*flash*smooth(past-1));
-    const alpha=flow*Math.max(normal,held)*smooth((age+.46)/.48);
-    if(alpha<.003)return;
-    ctx.save();
-    ctx.translate(p.x,p.y);ctx.scale(p.k,p.k);
-    if(!v.thread&&(v.memory||v.main.height>28||v.sub.height>20)){
-      // Soften ink at the sides of wrapped lines without moving the underlying path.
-      const radius=v.memory?Math.min(1,.14+v.main.glyphs.reduce((n,g)=>n+g.w*g.font,0)/255):1;
-      ctx.save();ctx.scale(radius,(v.height+24)/290);
-      const veil=ctx.createRadialGradient(0,0,60,0,0,155);
-      const tint=v.memory?'#faeff1':'#f7faf9';
-      veil.addColorStop(0,tint);veil.addColorStop(.63,tint);veil.addColorStop(1,tint+'00');
-      ctx.fillStyle=veil;ctx.globalAlpha=.9*alpha;ctx.fillRect(-156,-156,312,312);
-      ctx.restore();
-    }
-    if(v.memory){
-      ctx.fillStyle='#36383d';
-      const last=v.main.glyphs.at(-1);
-      const wait=age-last.onset-.25;
-      if(wait>0&&past<.85){
-        for(let j=0;j<3;j++){
-          const dot=smooth((wait-j*.16)/.15);
-          ctx.globalAlpha=alpha*dot*(1-smooth((past-.3)/.55))*(.63+.24*sin(wait*5-j));
-          ctx.beginPath();ctx.arc(last.x+last.font*.68+j*6,
-            last.y-v.height/2+last.font*.79,1.58,0,pi*2);ctx.fill();
-        }
-      }
-    }
-    const anchor=sin(i*1.41)*65;
-    const ringStart=v.words.length ? v.words.reduce((a,b)=>b.d>a.d?b:a).t-v.t : Math.min(1.28,v.span*.31);
-    if(v.cover)drawRecord(v,age,alpha,level);
-    else if(!v.memory&&i%4===2){
-      for(let n=0;n<4;n++){
-        const a=smooth((age-n*Math.min(.27,v.span*.12))/.24);
-        ctx.globalAlpha=alpha*a*.82;ctx.beginPath();
-        ctx.arc((n-1.5)*12,-v.height/2-13,2.1*a,0,pi*2);ctx.fill();
-      }
-    }
-    if(!v.memory&&!v.cover&&i%4===0)for(const delay of [0,.38]){
-      const q=(age-ringStart-delay)/1.85;
-      if(q<=0||q>=1)continue;
-      ctx.globalAlpha=alpha*(1-smooth(q))*.38;
-      ctx.lineWidth=.65+3*Math.exp(-18*q);ctx.beginPath();
-      ctx.arc(anchor,4,1+96*(1-(1-q)**2),0,pi*2);ctx.stroke();
-    }
-    if(v.cover)ctx.translate(0,-v.discSpace/2);
-    lettering(v,age,alpha,defocus,v.gap);
-    ctx.restore();
-  }
-  function lettering(v,age,alpha,defocus,gap,depthBlur=0,paint=ctx){
-    const block=v.main.height+(v.translation?v.sub.height+gap:0);
-    for(const [row,sub] of [[v.main,false],[v.sub,true]]){
-      let font='';
-      for(const glyph of row.glyphs) {
-        const d=age-glyph.onset-(sub?.065:0);
-        const a=v.memory?smooth((d+.035)/.105):smooth((d+.18)/Math.min(.42,v.span*.36));
-        if(!a)continue;
-        const breathe=glyph.hold>.46?smooth(d/glyph.hold):0;
-        paint.globalAlpha=alpha*a*(sub?.88:1);
-        const face=glyph.font+'px '+v.style[+sub];
-        if(font!==face)paint.font=font=face;
-        const blur=scale*(depthBlur+(v.memory?0:defocus*1.65+(1-a)*1.45));
-        const filter=blur>.45?'blur('+Math.round(blur*2)/2+'px)':'none';
-        if(paint.filter!==filter)paint.filter=filter;
-        const y=glyph.y-block/2+glyph.font*.56+(sub?v.main.height+gap:0);
-        const x=glyph.x*(1+.018*breathe),baseline=y+2*(1-a)-breathe*.55;
-        if(paint===ctx&&!depthBlur&&!defocus&&a===1&&glyph.ch.trim()){
-          paint.strokeStyle='#f7f9f5';paint.lineWidth=1.55;paint.strokeText(glyph.ch,x,baseline);
-        }
-        paint.fillText(glyph.ch,x,baseline);
-      }
-    }
-  }
-
-
   function nearestBeat(beats,target,offset=0){
     if(!beats?.length)return target;
     const at=i=>(typeof beats[i]==='number'?beats[i]:beats[i]?.time)+offset;
@@ -613,209 +394,460 @@
     return {...p,depth,size:p.k*plane.size,blur:Math.min(5,coc*3.8),
       visibility:smooth((depth-20)/55)};
   }
-  // Cache a small blur pyramid in object space. The current camera chooses
-  // the two surrounding levels; no screen coordinates are stored here.
-  const textures=new Map();
-  function drawPast(v,p,alpha){
-    const pad=14,density=2.5;
-    let levels=textures.get(v);
-    if(!levels){
-      if(textures.size>=8)textures.delete(textures.keys().next().value);
-      const base=document.createElement('canvas');
-      base.width=Math.ceil((v.extent+pad*2)*density);
-      base.height=Math.ceil((v.block+pad*2)*density);
-      const c=base.getContext('2d');
-      c.setTransform(density,0,0,density,base.width/2,base.height/2);
-      c.textAlign='center';c.textBaseline='middle';c.fillStyle='#34343c';
-      lettering(v,v.span+1,1,0,2,0,c);
-      levels=[base];textures.set(v,levels);
-    }
-    const sigma=clamp(p.blur/p.size,0,3.75);
-    const level=Math.sqrt(sigma/.15),lo=floor(level);
-    for(const n of [lo,lo+1]){
-      const weight=1-Math.abs(level-n);
-      if(weight<.001)continue;
-      if(!levels[n]){
-        const img=document.createElement('canvas');
-        img.width=levels[0].width;img.height=levels[0].height;
-        const c=img.getContext('2d');
-        c.filter='blur('+(n*n*.15*density)+'px)';
-        c.drawImage(levels[0],0,0);
-        levels[n]=img;
-      }
-      const img=levels[n],w=img.width/density,h=img.height/density;
-      ctx.globalAlpha=weight*alpha;
-      ctx.drawImage(img,-w/2,-h/2,w,h);
-    }
+  const lyricTime=(raw,offset=0)=>Math.max(0,raw+offset-.1);
+  if(typeof module==='object' && module.exports && typeof document==='undefined'){
+    module.exports={lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
-  function drawFrame(shot){
-    for(const camera of shot.layers){
-      const {group}=shot;
-      const objects=[];
-      for(let j=0;j<=camera.j;j++){
-        const v=group[j],p=projectPlane(camera,v.plane);
-        if(!p)continue;
-        // Intro lines recede before their slot is reused for the final five.
-        const life=j<group.length-5?1-smooth((shot.time-v.t-v.span)/Math.min(2.1,v.span)) : 1;
-        if(life>0)objects.push({j,v,p,life});
+
+  if(document.getElementById('flowlyrics-stage'))return;
+  const canvas=document.createElement('canvas');
+  canvas.id='flowlyrics-stage';
+  canvas.setAttribute('aria-hidden','true');
+  canvas.style.cssText='position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:3;display:none';
+  // The desktop shell is transformed and therefore creates its own stacking context.
+  // Mount next to the native stage so the shell's controls stay above the artwork.
+  const nativeStage=document.getElementById('canvas-container');
+  const bar=document.getElementById('bottom-bar');
+  if(!nativeStage||!bar)return;
+  nativeStage.after(canvas);
+  const preview=createRenderer(canvas);
+  if(!preview){canvas.remove();return;}
+  const {resize,draw,textures,home}=preview;
+  const timingOffset=()=>window.getActiveLyricTimingOffsetSeconds?.()??
+    ((window.getAdjustedLyricPlaybackTime?.(60)??60)-60);
+  function playbackBeats(){
+    const map=window.djMode?.active&&window.currentDjBeatMap||window.currentBeatMap;
+    return map?.cameraBeats?.length?map.cameraBeats:map?.beats?.length?map.beats:map?.kicks;
+  }
+
+  // Playback and offline encoding have independent texture caches and surfaces.
+  function createRenderer(canvas){
+    const ctx=canvas.getContext('2d',{alpha:false});
+    if(!ctx)return;
+    const ink='#1e3036';
+    const pi=Math.PI;
+    let width,height,scale,paper;
+    const diffusion=document.createElement('canvas');
+    const soft=diffusion.getContext('2d');
+    const channels=document.createElement('canvas');
+    const rgb=channels.getContext('2d');
+    const fog=document.createElement('canvas');
+    fog.width=96;fog.height=64;
+    const grain=fog.getContext('2d');
+    // A fixed, low-resolution texture gives the frame scene a cloudy paper edge.
+    for(let y=0;y<64;y++)for(let x=0;x<96;x++){
+      const n=sin(x*127.1+y*311.7)*43758.5453;
+      grain.fillStyle='rgba(106,79,94,'+((n-floor(n))*.13)+')';
+      grain.fillRect(x,y,1,1);
+    }
+    function resize(fixedWidth,fixedHeight) {
+      const ratio=Math.min(devicePixelRatio||1,2,2560/Math.max(1,innerWidth));
+      const w=fixedWidth||Math.max(1,Math.round(innerWidth*ratio)),h=fixedHeight||Math.max(1,Math.round(innerHeight*ratio));
+      if(w===width && h===height)return false;
+      canvas.width=width=w;canvas.height=height=h;
+      scale=Math.min(w,h)/310;
+      channels.width=Math.min(w,1440);
+      channels.height=Math.max(1,Math.round(h*channels.width/w));
+      diffusion.width=Math.max(1,Math.round(w/Math.max(3,scale*2.8)));
+      diffusion.height=Math.max(1,Math.round(h/Math.max(3,scale*2.8)));
+      paper=document.createElement('canvas');
+      paper.width=w;paper.height=h;
+      const c=paper.getContext('2d');
+      const g=c.createRadialGradient(w*.46,h*.41,0,w*.46,h*.41,Math.hypot(w,h)*.62);
+      g.addColorStop(0,'#fffaf0');g.addColorStop(.54,'#f7efde');g.addColorStop(1,'#dfcdb9');
+      c.fillStyle=g;c.fillRect(0,0,w,h);
+      const data=c.getImageData(0,0,w,h);
+      let seed=207;
+      for(let i=0;i<data.data.length;i+=4) {
+        seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+        const delta=(seed>>>29)-3;
+        for(let j=0;j<3;j++) data.data[i+j]+=delta;
       }
-      objects.sort((a,b)=>b.p.depth-a.p.depth);
-      for(const {j,v,p,life} of objects){
-        const opacity=shot.opacity*camera.weight*life*p.visibility;
-        const {ends,slot}=v.plane;
-        const active=j===camera.j;
-        const age=shot.time-v.t;
-        const light=active?1:mix(.55,.81,camera.pull);
-        const blur=p.blur*scale;
-        ctx.save();
-        if(ends){
-          const a=project(camera,ends[0]),b=project(camera,ends[1]);
-          const q=smooth((camera.clock-v.t+.44)/.78);
-          ctx.lineCap='butt';ctx.strokeStyle='#222128';
-          if(q>0){
-            const pts=[a,{x:mix(a.x,b.x,q),y:mix(a.y,b.y,q)}];
-            const width=[2.1,2.7,1.85,2.36][slot]*p.k*v.plane.unit;
-            const strength=opacity*(active?.86:mix(.46,.88,camera.pull));
-            if(blur<.5)stroke(pts,strength,width);
-            else for(const r of [1,2.5,4.25]){
-              const spread=width+r*p.blur;
-              stroke(pts,strength*.4*width/spread,spread);
-            }
+      c.putImageData(data,0,0);return true;
+    }
+    function stroke(points,alpha,weight){
+      ctx.beginPath();
+      points.forEach(({x,y},i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
+      ctx.globalAlpha=clamp(alpha);ctx.lineWidth=weight;ctx.stroke();
+    }
+    function drawTrail(cues,cam,flow){
+      // Fade by distance along the stroke. A screen-space gradient would cut off
+      // the returning branch at a U-turn. Keep the tail invisible on wide screens.
+      const grid=72,rear=rearLimit(cues,cam,width/scale,height/scale);
+      for(const grey of [true,false]){
+        const tip=grey?cam.echo:cam.head;
+        const alpha=flow*(grey?.6:.8);
+        ctx.strokeStyle=grey?'#797c80':'#202125';
+        const at=u=>project(cam,trail(cues,u,grey));
+        let points=[at(rear)],last=0;
+        for(let n=floor(rear*grid)+1;n<=Math.ceil(tip*grid);n++){
+          const u=Math.min(tip,n/grid);
+          const fade=smooth((u-cam.u+3.8+width/scale/258)/1.16);
+          const opacity=Math.round(fade*18)/18;
+          points.push(at(u));
+          if(opacity!==last||u===tip){
+            const weight=grey?.64:.84;
+            // Taper only the last few projected pixels. A single continuous
+            // gradient here avoids overlapping round caps at the moving tip.
+            if(u===tip&&points.length>2){
+              const end=points.at(-1);
+              let k=points.length-2;
+              while(k>0&&Math.hypot(points[k].x-end.x,points[k].y-end.y)<24)k--;
+              const base=points[k];
+              if(k)stroke(points.slice(0,k+1),alpha,weight);
+              const brush=ctx.createLinearGradient(base.x,base.y,end.x,end.y);
+              const color=grey?'#797c80':'#202125';
+              brush.addColorStop(0,color);brush.addColorStop(.32,color+'ec');brush.addColorStop(1,color+'00');
+              ctx.strokeStyle=brush;
+              stroke(points.slice(k),alpha,weight);
+            }else stroke(points,alpha*(last+opacity)/2,weight);
+            points=[points.at(-1)];
+          }
+          last=opacity;
+        }
+      }
+      ctx.strokeStyle=ink;
+    }
+    function drawRecord(v,age,alpha,level){
+      // A time-driven miniature record works with local music, without artwork requests.
+      ctx.save();
+      ctx.translate(0,-v.height/2+v.discSpace*.44);
+      const open=smooth((age+.14)/.68);
+      const size=(.72+.28*open)*v.discSpace/72;
+      ctx.scale(size,size);
+      if(v.progressTime>0){
+        const end=-pi/2+2*pi*clamp(age/v.progressTime);
+        ctx.globalAlpha=alpha*open*.24;ctx.lineWidth=.42;
+        ctx.beginPath();ctx.arc(0,0,32,0,2*pi);ctx.stroke();
+        ctx.globalAlpha=alpha*open*.84;ctx.lineWidth=.75;
+        ctx.beginPath();ctx.arc(0,0,32,-pi/2,end);ctx.stroke();
+        ctx.beginPath();ctx.arc(32*cos(end),32*sin(end),1.55,0,pi*2);ctx.fill();
+      }
+      if(level>.01){
+        ctx.globalAlpha=alpha*open*level*.54;ctx.lineWidth=.55;
+        ctx.beginPath();ctx.arc(0,0,33+level*6,0,2*pi);ctx.stroke();
+      }
+      ctx.globalAlpha=alpha*open;
+      ctx.beginPath();ctx.arc(0,0,28,0,2*pi);ctx.fill();
+      ctx.rotate(age*.94);
+      ctx.strokeStyle='#deeff0';ctx.lineWidth=.46;
+      for(let r=12;r<27;r+=2){
+        ctx.globalAlpha=alpha*open*.23;
+        ctx.beginPath();ctx.arc(0,0,r,0,2*pi);ctx.stroke();
+        ctx.globalAlpha=alpha*open*.67;
+        ctx.beginPath();ctx.arc(0,0,r,-.42,.21);ctx.stroke();
+      }
+      ctx.globalAlpha=alpha*open;ctx.fillStyle='#e6c69e';
+      ctx.beginPath();ctx.arc(0,0,10,0,2*pi);ctx.fill();
+      ctx.fillStyle=ink;ctx.beginPath();ctx.arc(0,0,1.7,0,2*pi);ctx.fill();
+      ctx.beginPath();ctx.arc(0,-6,1,0,2*pi);ctx.fill();
+      ctx.restore();
+      ctx.translate(0,v.discSpace);
+    }
+    function drawCue(v,i,cam,t,level,flow) {
+      const p=project(cam,v), age=t-v.t, offset=Math.abs(i-cam.u);
+      const past=cam.u-i;
+      const echo=v.memory&&past>0?cam.album*(1-smooth((past-2.25)/1.12)):0;
+      const defocus=smooth((offset-.09)/.65)*(1-echo);
+      const flash=smooth((cam.u%12-5.64)/.66)*(1-smooth((cam.u%12-6.3)/.54));
+      const normal=(1-.81*defocus)*(1-smooth((offset-.64)/.29));
+      const held=echo*clamp(1-.34*past+.43*flash*smooth(past-1));
+      const alpha=flow*Math.max(normal,held)*smooth((age+.46)/.48);
+      if(alpha<.003)return;
+      ctx.save();
+      ctx.translate(p.x,p.y);ctx.scale(p.k,p.k);
+      if(!v.thread&&(v.memory||v.main.height>28||v.sub.height>20)){
+        // Soften ink at the sides of wrapped lines without moving the underlying path.
+        const radius=v.memory?Math.min(1,.14+v.main.glyphs.reduce((n,g)=>n+g.w*g.font,0)/255):1;
+        ctx.save();ctx.scale(radius,(v.height+24)/290);
+        const veil=ctx.createRadialGradient(0,0,60,0,0,155);
+        const tint=v.memory?'#faeff1':'#f7faf9';
+        veil.addColorStop(0,tint);veil.addColorStop(.63,tint);veil.addColorStop(1,tint+'00');
+        ctx.fillStyle=veil;ctx.globalAlpha=.9*alpha;ctx.fillRect(-156,-156,312,312);
+        ctx.restore();
+      }
+      if(v.memory){
+        ctx.fillStyle='#36383d';
+        const last=v.main.glyphs.at(-1);
+        const wait=age-last.onset-.25;
+        if(wait>0&&past<.85){
+          for(let j=0;j<3;j++){
+            const dot=smooth((wait-j*.16)/.15);
+            ctx.globalAlpha=alpha*dot*(1-smooth((past-.3)/.55))*(.63+.24*sin(wait*5-j));
+            ctx.beginPath();ctx.arc(last.x+last.font*.68+j*6,
+              last.y-v.height/2+last.font*.79,1.58,0,pi*2);ctx.fill();
           }
         }
-        const {extent,block}=v;
-        if(age>=-.32&&Math.abs(p.x)<width/scale*.5+p.size*(extent/2+30)&&
-            Math.abs(p.y)<height/scale*.52+p.size*(block/2+30)){
-          ctx.translate(p.x,p.y);ctx.scale(p.size,p.size);
-          if(slot<4&&active&&age<v.span){
-            const vertical=slot===0;
-            const beat=v.span*.16;
-            const away=1-smooth((age/v.span-.42)/.24);
-            ctx.fillStyle='#151318';
-            for(let n=0;n<4;n++){
-              const onset=v.words[n]?v.words[n].t-v.t:n*beat;
-              const amount=smooth((age+.29-Math.min(n*beat,onset))/.16);
-              const dx=vertical?Math.min(extent/2+22,140):(n-1.5)*18;
-              const dy=vertical?(n-1.5)*17:-block*.5-16;
-              ctx.beginPath();ctx.globalAlpha=opacity*away*amount;
-              ctx.arc(dx,dy,4.1*amount,0,pi*2);ctx.fill();
+      }
+      const anchor=sin(i*1.41)*65;
+      const ringStart=v.words.length ? v.words.reduce((a,b)=>b.d>a.d?b:a).t-v.t : Math.min(1.28,v.span*.31);
+      if(v.cover)drawRecord(v,age,alpha,level);
+      else if(!v.memory&&i%4===2){
+        for(let n=0;n<4;n++){
+          const a=smooth((age-n*Math.min(.27,v.span*.12))/.24);
+          ctx.globalAlpha=alpha*a*.82;ctx.beginPath();
+          ctx.arc((n-1.5)*12,-v.height/2-13,2.1*a,0,pi*2);ctx.fill();
+        }
+      }
+      if(!v.memory&&!v.cover&&i%4===0)for(const delay of [0,.38]){
+        const q=(age-ringStart-delay)/1.85;
+        if(q<=0||q>=1)continue;
+        ctx.globalAlpha=alpha*(1-smooth(q))*.38;
+        ctx.lineWidth=.65+3*Math.exp(-18*q);ctx.beginPath();
+        ctx.arc(anchor,4,1+96*(1-(1-q)**2),0,pi*2);ctx.stroke();
+      }
+      if(v.cover)ctx.translate(0,-v.discSpace/2);
+      lettering(v,age,alpha,defocus,v.gap);
+      ctx.restore();
+    }
+    function lettering(v,age,alpha,defocus,gap,depthBlur=0,paint=ctx){
+      const block=v.main.height+(v.translation?v.sub.height+gap:0);
+      for(const [row,sub] of [[v.main,false],[v.sub,true]]){
+        let font='';
+        for(const glyph of row.glyphs) {
+          const d=age-glyph.onset-(sub?.065:0);
+          const a=v.memory?smooth((d+.035)/.105):smooth((d+.18)/Math.min(.42,v.span*.36));
+          if(!a)continue;
+          const breathe=glyph.hold>.46?smooth(d/glyph.hold):0;
+          paint.globalAlpha=alpha*a*(sub?.88:1);
+          const face=glyph.font+'px '+v.style[+sub];
+          if(font!==face)paint.font=font=face;
+          const blur=scale*(depthBlur+(v.memory?0:defocus*1.65+(1-a)*1.45));
+          const filter=blur>.45?'blur('+Math.round(blur*2)/2+'px)':'none';
+          if(paint.filter!==filter)paint.filter=filter;
+          const y=glyph.y-block/2+glyph.font*.56+(sub?v.main.height+gap:0);
+          const x=glyph.x*(1+.018*breathe),baseline=y+2*(1-a)-breathe*.55;
+          if(paint===ctx&&!depthBlur&&!defocus&&a===1&&glyph.ch.trim()){
+            paint.strokeStyle='#f7f9f5';paint.lineWidth=1.55;paint.strokeText(glyph.ch,x,baseline);
+          }
+          paint.fillText(glyph.ch,x,baseline);
+        }
+      }
+    }
+
+
+    // Cache a small blur pyramid in object space. The current camera chooses
+    // the two surrounding levels; no screen coordinates are stored here.
+    const textures=new Map();
+    function drawPast(v,p,alpha){
+      const pad=14,density=2.5;
+      let levels=textures.get(v);
+      if(!levels){
+        if(textures.size>=8)textures.delete(textures.keys().next().value);
+        const base=document.createElement('canvas');
+        base.width=Math.ceil((v.extent+pad*2)*density);
+        base.height=Math.ceil((v.block+pad*2)*density);
+        const c=base.getContext('2d');
+        c.setTransform(density,0,0,density,base.width/2,base.height/2);
+        c.textAlign='center';c.textBaseline='middle';c.fillStyle='#34343c';
+        lettering(v,v.span+1,1,0,2,0,c);
+        levels=[base];textures.set(v,levels);
+      }
+      const sigma=clamp(p.blur/p.size,0,3.75);
+      const level=Math.sqrt(sigma/.15),lo=floor(level);
+      for(const n of [lo,lo+1]){
+        const weight=1-Math.abs(level-n);
+        if(weight<.001)continue;
+        if(!levels[n]){
+          const img=document.createElement('canvas');
+          img.width=levels[0].width;img.height=levels[0].height;
+          const c=img.getContext('2d');
+          c.filter='blur('+(n*n*.15*density)+'px)';
+          c.drawImage(levels[0],0,0);
+          levels[n]=img;
+        }
+        const img=levels[n],w=img.width/density,h=img.height/density;
+        ctx.globalAlpha=weight*alpha;
+        ctx.drawImage(img,-w/2,-h/2,w,h);
+      }
+    }
+    function drawFrame(shot){
+      for(const camera of shot.layers){
+        const {group}=shot;
+        const objects=[];
+        for(let j=0;j<=camera.j;j++){
+          const v=group[j],p=projectPlane(camera,v.plane);
+          if(!p)continue;
+          // Intro lines recede before their slot is reused for the final five.
+          const life=j<group.length-5?1-smooth((shot.time-v.t-v.span)/Math.min(2.1,v.span)) : 1;
+          if(life>0)objects.push({j,v,p,life});
+        }
+        objects.sort((a,b)=>b.p.depth-a.p.depth);
+        for(const {j,v,p,life} of objects){
+          const opacity=shot.opacity*camera.weight*life*p.visibility;
+          const {ends,slot}=v.plane;
+          const active=j===camera.j;
+          const age=shot.time-v.t;
+          const light=active?1:mix(.55,.81,camera.pull);
+          const blur=p.blur*scale;
+          ctx.save();
+          if(ends){
+            const a=project(camera,ends[0]),b=project(camera,ends[1]);
+            const q=smooth((camera.clock-v.t+.44)/.78);
+            ctx.lineCap='butt';ctx.strokeStyle='#222128';
+            if(q>0){
+              const pts=[a,{x:mix(a.x,b.x,q),y:mix(a.y,b.y,q)}];
+              const width=[2.1,2.7,1.85,2.36][slot]*p.k*v.plane.unit;
+              const strength=opacity*(active?.86:mix(.46,.88,camera.pull));
+              if(blur<.5)stroke(pts,strength,width);
+              else for(const r of [1,2.5,4.25]){
+                const spread=width+r*p.blur;
+                stroke(pts,strength*.4*width/spread,spread);
+              }
             }
           }
-          ctx.fillStyle=slot===4?'#16171c':'#34343c';
-          const alpha=opacity*light*smooth((age+.055)/.25);
-          if(alpha>0){
-            if(!active&&age>=v.span)drawPast(v,p,alpha);
-            else lettering(v,age,alpha,0,2,p.blur);
+          const {extent,block}=v;
+          if(age>=-.32&&Math.abs(p.x)<width/scale*.5+p.size*(extent/2+30)&&
+              Math.abs(p.y)<height/scale*.52+p.size*(block/2+30)){
+            ctx.translate(p.x,p.y);ctx.scale(p.size,p.size);
+            if(slot<4&&active&&age<v.span){
+              const vertical=slot===0;
+              const beat=v.span*.16;
+              const away=1-smooth((age/v.span-.42)/.24);
+              ctx.fillStyle='#151318';
+              for(let n=0;n<4;n++){
+                const onset=v.words[n]?v.words[n].t-v.t:n*beat;
+                const amount=smooth((age+.29-Math.min(n*beat,onset))/.16);
+                const dx=vertical?Math.min(extent/2+22,140):(n-1.5)*18;
+                const dy=vertical?(n-1.5)*17:-block*.5-16;
+                ctx.beginPath();ctx.globalAlpha=opacity*away*amount;
+                ctx.arc(dx,dy,4.1*amount,0,pi*2);ctx.fill();
+              }
+            }
+            ctx.fillStyle=slot===4?'#16171c':'#34343c';
+            const alpha=opacity*light*smooth((age+.055)/.25);
+            if(alpha>0){
+              if(!active&&age>=v.span)drawPast(v,p,alpha);
+              else lettering(v,age,alpha,0,2,p.blur);
+            }
           }
+          ctx.restore();
+        }
+      }
+    }
+    function framePaper(shot,t){
+      const phase=smooth((t-shot.group[0].t)/(shot.group.at(-3).t-shot.group[0].t));
+      const cx=width*(.5-.013*shot.x/180),cy=height*(.51-.012*shot.y/110);
+      const glow=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.hypot(width,height)*.62);
+      glow.addColorStop(0,'#fffefe');
+      glow.addColorStop(.51,'rgb('+Math.round(236+18*phase)+',230,'+Math.round(231+4*phase)+')');
+      glow.addColorStop(1,'#a5a1a6');
+      ctx.globalAlpha=shot.opacity;ctx.fillStyle=glow;ctx.fillRect(0,0,width,height);
+      ctx.globalAlpha=shot.opacity*.37;
+      ctx.drawImage(fog,-width*.09-shot.x*scale*.009,-height*.09-shot.y*scale*.009,width*1.18,height*1.18);
+    }
+    function transition(shot,cam){
+      const blend=shot?4*shot.opacity*(1-shot.opacity):0;
+      const memory=cam.album;
+      const cross=4*memory*(1-memory)*(1-(shot?.opacity||0));
+      const blue=cam.palette.blue;
+      const paperEdge=cam.palette.paper*blue*4*(1-(shot?.opacity||0));
+      const split=shot?.focus||0;
+      const power=Math.max(blend*.7,split*.36,cross*.42,paperEdge*.37);
+      if(power<.015)return;
+      // One small diffusion buffer for lettering and strokes together.
+      soft.imageSmoothingQuality='high';
+      soft.drawImage(canvas,0,0,diffusion.width,diffusion.height);
+      ctx.save();ctx.setTransform(1,0,0,1,0,0);
+      ctx.globalAlpha=power*.95;
+      ctx.filter='blur('+Math.max(.5,power*scale*1.42)+'px)';
+      ctx.drawImage(diffusion,0,0,width,height);
+      ctx.filter='none';
+      if(split>.02){
+        // A narrow red/cyan fringe on ink only. Keep the paper luminance intact.
+        const d=Math.min(1.6,scale*.54)*split;
+        for(const sign of [-1,1]){
+          rgb.drawImage(canvas,0,0,channels.width,channels.height);
+          rgb.globalCompositeOperation='lighten';
+          rgb.fillStyle=sign===1?'#ff0000':'#00ffff';
+          rgb.fillRect(0,0,channels.width,channels.height);
+          rgb.globalCompositeOperation='source-over';
+          ctx.globalCompositeOperation='darken';ctx.globalAlpha=.38*split;
+          ctx.drawImage(channels,sign*d,0,width,height);
+        }
+        ctx.globalCompositeOperation='source-over';
+        ctx.globalAlpha=.13*split;ctx.drawImage(fog,0,0,width,height);
+      }
+      ctx.globalAlpha=Math.max(blend*.40,cross*.18,paperEdge*.16);
+      ctx.fillStyle='#fffdfb';ctx.fillRect(0,0,width,height);
+      ctx.restore();
+    }
+    function draw(score,t,bins,rawTime,beats=playbackBeats()) {
+      const cam=camera(score,t,width/scale,height/scale);
+      ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
+      const {memory,blue}=cam.palette;
+      const wash=ctx.createLinearGradient(0,0,0,height);
+      wash.addColorStop(0,'#cfeef9');wash.addColorStop(.54,'#fbffff');wash.addColorStop(1,'#e8e3e2');
+      ctx.globalAlpha=.85*blue;
+      ctx.fillStyle=wash;ctx.fillRect(0,0,width,height);
+      if(memory>0){
+        const x=width*(.49+.13*sin(cam.x*.005));
+        const haze=ctx.createRadialGradient(x,height*.45,0,x,height*.45,Math.hypot(width,height)*.66);
+        haze.addColorStop(0,'#fffefe');haze.addColorStop(.54,'#f1dfe4');haze.addColorStop(1,'#b3b2b8');
+        ctx.globalAlpha=memory*(.87+.009*sin(15*t)+.005*sin(26*t));
+        ctx.fillStyle=haze;ctx.fillRect(0,0,width,height);
+        ctx.fillStyle='#554651';ctx.globalAlpha=.034*memory;
+        for(let y=sin(13*t)*.72;y<height;y+=4)ctx.fillRect(0,y,width,1);
+      }
+      const shot=frameShot(score,t,width/scale,height/scale,beats,t-rawTime);
+      if(shot)framePaper(shot,t);
+      ctx.setTransform(scale,0,0,scale,width/2,height*.485);
+      ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineCap=ctx.lineJoin='round';
+      ctx.textAlign='center';ctx.textBaseline='middle';
+
+      const flow=1-(shot?.opacity||0);
+      if(flow>0){
+        ctx.save();
+        drawTrail(score.cues,cam,flow);
+        const i=floor(cam.u),level=energy(bins);
+        for(let j=Math.max(0,i-3);j<=Math.min(score.cues.length-1,i+2);j++){
+          const cue=score.cues[j];
+          if(!cue.framed)drawCue(cue,j,cam,t,level,flow);
         }
         ctx.restore();
       }
-    }
-  }
-  function framePaper(shot,t){
-    const phase=smooth((t-shot.group[0].t)/(shot.group.at(-3).t-shot.group[0].t));
-    const cx=width*(.5-.013*shot.x/180),cy=height*(.51-.012*shot.y/110);
-    const glow=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.hypot(width,height)*.62);
-    glow.addColorStop(0,'#fffefe');
-    glow.addColorStop(.51,'rgb('+Math.round(236+18*phase)+',230,'+Math.round(231+4*phase)+')');
-    glow.addColorStop(1,'#a5a1a6');
-    ctx.globalAlpha=shot.opacity;ctx.fillStyle=glow;ctx.fillRect(0,0,width,height);
-    ctx.globalAlpha=shot.opacity*.37;
-    ctx.drawImage(fog,-width*.09-shot.x*scale*.009,-height*.09-shot.y*scale*.009,width*1.18,height*1.18);
-  }
-  function transition(shot,cam){
-    const blend=shot?4*shot.opacity*(1-shot.opacity):0;
-    const memory=cam.album;
-    const cross=4*memory*(1-memory)*(1-(shot?.opacity||0));
-    const blue=cam.palette.blue;
-    const paperEdge=cam.palette.paper*blue*4*(1-(shot?.opacity||0));
-    const split=shot?.focus||0;
-    const power=Math.max(blend*.7,split*.36,cross*.42,paperEdge*.37);
-    if(power<.015)return;
-    // One small diffusion buffer for lettering and strokes together.
-    soft.imageSmoothingQuality='high';
-    soft.drawImage(canvas,0,0,diffusion.width,diffusion.height);
-    ctx.save();ctx.setTransform(1,0,0,1,0,0);
-    ctx.globalAlpha=power*.95;
-    ctx.filter='blur('+Math.max(.5,power*scale*1.42)+'px)';
-    ctx.drawImage(diffusion,0,0,width,height);
-    ctx.filter='none';
-    if(split>.02){
-      // A narrow red/cyan fringe on ink only. Keep the paper luminance intact.
-      const d=Math.min(1.6,scale*.54)*split;
-      for(const sign of [-1,1]){
-        rgb.drawImage(canvas,0,0,channels.width,channels.height);
-        rgb.globalCompositeOperation='lighten';
-        rgb.fillStyle=sign===1?'#ff0000':'#00ffff';
-        rgb.fillRect(0,0,channels.width,channels.height);
-        rgb.globalCompositeOperation='source-over';
-        ctx.globalCompositeOperation='darken';ctx.globalAlpha=.38*split;
-        ctx.drawImage(channels,sign*d,0,width,height);
-      }
-      ctx.globalCompositeOperation='source-over';
-      ctx.globalAlpha=.13*split;ctx.drawImage(fog,0,0,width,height);
-    }
-    ctx.globalAlpha=Math.max(blend*.40,cross*.18,paperEdge*.16);
-    ctx.fillStyle='#fffdfb';ctx.fillRect(0,0,width,height);
-    ctx.restore();
-  }
-  function draw(score,t,bins,rawTime) {
-    const cam=camera(score,t,width/scale,height/scale);
-    ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
-    const {memory,blue}=cam.palette;
-    const wash=ctx.createLinearGradient(0,0,0,height);
-    wash.addColorStop(0,'#cfeef9');wash.addColorStop(.54,'#fbffff');wash.addColorStop(1,'#e8e3e2');
-    ctx.globalAlpha=.85*blue;
-    ctx.fillStyle=wash;ctx.fillRect(0,0,width,height);
-    if(memory>0){
-      const x=width*(.49+.13*sin(cam.x*.005));
-      const haze=ctx.createRadialGradient(x,height*.45,0,x,height*.45,Math.hypot(width,height)*.66);
-      haze.addColorStop(0,'#fffefe');haze.addColorStop(.54,'#f1dfe4');haze.addColorStop(1,'#b3b2b8');
-      ctx.globalAlpha=memory*(.87+.009*sin(15*t)+.005*sin(26*t));
-      ctx.fillStyle=haze;ctx.fillRect(0,0,width,height);
-      ctx.fillStyle='#554651';ctx.globalAlpha=.034*memory;
-      for(let y=sin(13*t)*.72;y<height;y+=4)ctx.fillRect(0,y,width,1);
-    }
-    const map=window.djMode?.active&&window.currentDjBeatMap||window.currentBeatMap;
-    const beats=map?.cameraBeats?.length?map.cameraBeats:map?.beats?.length?map.beats:map?.kicks;
-    const shot=frameShot(score,t,width/scale,height/scale,beats,t-rawTime);
-    if(shot)framePaper(shot,t);
-    ctx.setTransform(scale,0,0,scale,width/2,height*.485);
-    ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineCap=ctx.lineJoin='round';
-    ctx.textAlign='center';ctx.textBaseline='middle';
-
-    const flow=1-(shot?.opacity||0);
-    if(flow>0){
-      ctx.save();
-      drawTrail(score.cues,cam,flow);
-      const i=floor(cam.u),level=energy(bins);
-      for(let j=Math.max(0,i-3);j<=Math.min(score.cues.length-1,i+2);j++){
-        const cue=score.cues[j];
-        if(!cue.framed)drawCue(cue,j,cam,t,level,flow);
-      }
-      ctx.restore();
-    }
-    if(shot)drawFrame(shot);
-    const wave=[];
-    for(let j=0;j<=96;j++){
-      let peak=0;
-      if(bins?.length){
-        const end=Math.ceil((j+1)*bins.length/97);
-        for(let b=floor(j*bins.length/97);b<end;b++){
-          const value=bins[b]-128;
-          if(Math.abs(value)>Math.abs(peak))peak=value;
+      if(shot)drawFrame(shot);
+      const wave=[];
+      for(let j=0;j<=96;j++){
+        let peak=0;
+        if(bins?.length){
+          const end=Math.ceil((j+1)*bins.length/97);
+          for(let b=floor(j*bins.length/97);b<end;b++){
+            const value=bins[b]-128;
+            if(Math.abs(value)>Math.abs(peak))peak=value;
+          }
         }
+        const envelope=sin(pi*j/96)**.55;
+        wave.push({x:(j-48)*1.39,y:height*.395/scale+envelope*18*Math.tanh(peak/54)});
       }
-      const envelope=sin(pi*j/96)**.55;
-      wave.push({x:(j-48)*1.39,y:height*.395/scale+envelope*18*Math.tanh(peak/54)});
+      stroke(wave,.86*flow,.79);
+      transition(shot,cam);
+      const fade=score.duration>0?smooth(1-(score.duration-rawTime)/Math.min(1.5,score.duration*.08)):0;
+      if(fade>0){
+        ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=fade;
+        ctx.fillStyle='#000';ctx.fillRect(0,0,width,height);
+      }
     }
-    stroke(wave,.86*flow,.79);
-    transition(shot,cam);
-    const fade=score.duration>0?smooth(1-(score.duration-rawTime)/Math.min(1.5,score.duration*.08)):0;
-    if(fade>0){
-      ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=fade;
-      ctx.fillStyle='#000';ctx.fillRect(0,0,width,height);
+
+    // The dashboard owns all foreground content. Cache the paper and ink until resize.
+    function home(){
+      visible('home');
+      if(!resize()&&previous==='home')return;
+      ctx.setTransform(1,0,0,1,0,0);
+      ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
+      ctx.strokeStyle=ink;ctx.lineWidth=scale*.75;ctx.globalAlpha=.42;
+      ctx.beginPath();
+      ctx.moveTo(0,height*.29);
+      ctx.bezierCurveTo(width*.22,-height*.32,width*.54,height*1.32,width*.79,height*.91);
+      ctx.bezierCurveTo(width*.88,height*.78,width*.93,height*.8,width,height*.46);
+      ctx.stroke();
+      for(const r of [12,21,36]){
+        ctx.beginPath();ctx.globalAlpha=4/r;ctx.lineWidth=scale*.55;
+        ctx.arc(width*.79,height*.91,r*scale,0,pi*2);ctx.stroke();
+      }
+      previous='home';
     }
+    return {resize,draw,textures,home};
   }
 
   // Only a deliberate selection enters this mode. Carry it across songs, not launches.
@@ -847,6 +879,120 @@
     body.flowlyrics-home #canvas-container,body.flowlyrics-on #canvas-container{opacity:0!important}
   `;
   document.head.append(style);
+  const exportBox=document.createElement('div');
+  exportBox.id='flowlyrics-export';
+  exportBox.innerHTML=`<button type="button" class="fx-mini-btn active">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+    <span>一键导出 MV</span></button><div class="fx-sub" role="status"></div>`;
+  style.textContent+=`
+    #flowlyrics-export{margin:4px 0 12px}
+    #flowlyrics-export button{width:100%;height:38px;display:flex;gap:8px;align-items:center;justify-content:center;
+      border-radius:11px;font-size:13px;background:linear-gradient(105deg,rgba(244,210,138,.16),rgba(244,210,138,.04))}
+    #flowlyrics-export button:hover{background:rgba(244,210,138,.22)}
+    #flowlyrics-export .fx-sub{margin:6px 0 0;text-align:center;overflow-wrap:anywhere}`;
+  const exportButton=exportBox.querySelector('button'),label=exportButton.querySelector('span');
+  const status=exportBox.querySelector('[role=status]');
+  status.textContent='整首歌曲 · 1080p · 30 fps';
+  let job;
+  function syncExport(){
+    if(!enabled){
+      job?.abort();
+      exportBox.remove();
+      return;
+    }
+    const page=document.querySelector('#fx-panel [data-fx-page="system"]');
+    if(page&&exportBox.parentNode!==page)page.prepend(exportBox);
+  }
+  const panel=document.getElementById('fx-panel');
+  if(panel)new MutationObserver(syncExport).observe(panel,{childList:true});
+  exportButton.onclick=async()=>{
+    if(job){job.abort();return;}
+    if(!enabled)return;
+    const song=window.playQueue?.[window.currentIdx],a=window.audio;
+    const url=song?.localUrl||a?.currentSrc||a?.src;
+    if(!song||!url||!Number.isFinite(a?.duration)||a.duration<=0){
+      status.textContent='请先加载一首完整歌曲';return;
+    }
+    job=new AbortController();
+    const {signal}=job;
+    label.textContent='取消导出';
+    status.textContent='正在读取音频…';
+    try{
+      const title=song.name||song.title||'FlowLyrics';
+      const lines=structuredClone((window.lyricsLines||[]).filter(v=>v&&!window.isNoLyricText?.(v.text)));
+      const result=await encodeSong({url,title,artist:song.artist,lines,offset:timingOffset(),
+        beats:Array.from(playbackBeats()||[],b=>typeof b==='number'?b:b.time),signal});
+      signal.throwIfAborted();
+      const link=document.createElement('a');
+      link.download=title.replace(/[\\/:*?"<>|]/g,'_').slice(0,100)+' - FlowLyrics.'+result.ext;
+      link.href=URL.createObjectURL(result.blob);
+      document.body.append(link);
+      link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+      status.textContent='已发起保存 · '+link.download;
+      window.showToast?.('MV 已生成，请查看下载或保存窗口');
+    }catch(err){
+      status.textContent=signal.aborted?'已取消导出':(err.userMessage||'导出失败，请尝试本地音频或检查编码支持');
+      if(!signal.aborted)console.warn('FlowLyrics export',err.name);
+    }finally{
+      job=null;label.textContent='一键导出 MV';
+    }
+  };
+  async function encodeSong({url,title,artist,lines,offset,beats,signal}){
+    const media=await import('./flowlyrics-media.js');
+    signal.throwIfAborted();
+    const response=await fetch(url,{signal});
+    if(!response.ok)throw Error('audio unavailable');
+    const audio=await new OfflineAudioContext(2,1,48000).decodeAudioData(await response.arrayBuffer());
+    signal.throwIfAborted();
+    const width=1920,height=1080,fps=30,bitrate=6000000;
+    const numberOfChannels=Math.min(2,audio.numberOfChannels),sampleRate=audio.sampleRate;
+    const videoCodec=await media.getFirstEncodableVideoCodec(['avc','vp9','vp8'],{width,height,bitrate});
+    const audioCodec=await media.getFirstEncodableAudioCodec(videoCodec==='avc'?['aac','opus']:['opus'],
+      {numberOfChannels,sampleRate,bitrate:192000});
+    if(!videoCodec||!audioCodec)throw Object.assign(Error(),{userMessage:'当前播放器缺少视频或音频编码器'});
+    const mp4=videoCodec==='avc',ext=mp4?'mp4':'webm';
+    const surface=document.createElement('canvas'),renderer=createRenderer(surface);
+    renderer.resize(width,height);
+    const movie=plan(lines,title,artist,audio.duration);
+    const target=new media.BufferTarget();
+    const output=new media.Output({target,format:mp4?new media.Mp4OutputFormat():new media.WebMOutputFormat()});
+    const video=new media.CanvasSource(surface,{codec:videoCodec,bitrate});
+    const sound=new media.AudioBufferSource({codec:audioCodec,bitrate:192000});
+    output.addVideoTrack(video,{frameRate:fps});
+    output.addAudioTrack(sound);
+    const pcm=Array.from({length:numberOfChannels},(_,i)=>audio.getChannelData(i));
+    const bins=new Uint8Array(1024),frames=Math.ceil(audio.duration*fps);
+    try{
+      await output.start();
+      for(let i=0;i<frames;i++){
+        signal.throwIfAborted();
+        const raw=i/fps,start=Math.round(raw*sampleRate);
+        if(i%fps===0){
+          const length=Math.min(sampleRate,audio.length-start);
+          const chunk=new AudioBuffer({numberOfChannels,sampleRate,length});
+          pcm.forEach((channel,c)=>chunk.copyToChannel(channel.subarray(start,start+length),c));
+          await sound.add(chunk);
+        }
+        for(let k=0;k<bins.length;k++)bins[k]=clamp(128+128*(pcm[0][start+k]||0),0,255);
+        renderer.draw(movie,lyricTime(raw,offset),bins,raw,beats);
+        await video.add(raw,Math.min(1/fps,audio.duration-raw));
+        if(i%6===0){
+          status.textContent=title+' · '+floor(100*i/frames)+'% · '+ext.toUpperCase();
+          await new Promise(resolve=>setTimeout(resolve,0));
+        }
+      }
+      video.close();sound.close();
+      status.textContent='正在合并音画…';
+      await output.finalize();
+      return {ext,blob:new Blob([target.buffer],{type:'video/'+ext})};
+    }finally{
+      if(output.state==='started')await output.cancel();
+      surface.width=surface.height=1;
+    }
+  }
   // MR reserves numeric IDs for its shaders. Keep the underlying preset intact
   // so an exit restores its exact settings without saving an invalid shader ID.
   function syncGrid(){
@@ -886,6 +1032,7 @@
   function selectMode(on){
     if(on&&pending===undefined)pending=requestAnimationFrame(frame);
     enabled=on;failed=false;
+    syncExport();
     syncGrid();update();
   }
   // Let MR own the edge detection and panel timers. Only help when the bar is
@@ -905,24 +1052,6 @@
     e.preventDefault();e.stopImmediatePropagation();
     if(!e.repeat)selectMode(!enabled);
   },true);
-  // The dashboard owns all foreground content. Cache the paper and ink until resize.
-  function home(){
-    visible('home');
-    if(!resize()&&previous==='home')return;
-    ctx.setTransform(1,0,0,1,0,0);
-    ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
-    ctx.strokeStyle=ink;ctx.lineWidth=scale*.75;ctx.globalAlpha=.42;
-    ctx.beginPath();
-    ctx.moveTo(0,height*.29);
-    ctx.bezierCurveTo(width*.22,-height*.32,width*.54,height*1.32,width*.79,height*.91);
-    ctx.bezierCurveTo(width*.88,height*.78,width*.93,height*.8,width,height*.46);
-    ctx.stroke();
-    for(const r of [12,21,36]){
-      ctx.beginPath();ctx.globalAlpha=4/r;ctx.lineWidth=scale*.55;
-      ctx.arc(width*.79,height*.91,r*scale,0,pi*2);ctx.stroke();
-    }
-    previous='home';
-  }
   function refresh(){
     if(!enabled||failed||document.hidden||document.body.matches('.splash-active')){
       visible(false);return;
@@ -946,7 +1075,7 @@
       token=window.trackSwitchToken;duration=seconds;previous=undefined;
     }
     visible('player');
-    const time=window.getAdjustedLyricPlaybackTime?.(a.currentTime)??a.currentTime;
+    const time=lyricTime(a.currentTime,timingOffset());
     if(!resize() && previous===time)return;
     draw(score,time,!a.paused&&window.analyser?window.timeDomainData:null,a.currentTime);
     previous=time;

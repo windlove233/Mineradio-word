@@ -12,6 +12,10 @@ const server=http.createServer((req,res)=>{
  if(name==='/result'&&req.method==='POST'){
    let result='';req.on('data',d=>result+=d);req.on('end',()=>{
     const report=JSON.parse(result);
+    if(report.movie){
+      fs.writeFileSync('.lab/export.'+(report.movie.startsWith('data:video/mp4')?'mp4':'webm'),Buffer.from(report.movie.split(',')[1],'base64'));
+      delete report.movie;
+    }
     if(report.png)fs.writeFileSync('.lab/render.png',Buffer.from(report.png.split(',')[1],'base64'));
     if(report.record)fs.writeFileSync('.lab/record.png',Buffer.from(report.record.split(',')[1],'base64'));
     delete report.record;
@@ -45,5 +49,5 @@ server.listen(0,'127.0.0.1',()=>{
  'http://127.0.0.1:'+server.address().port],{windowsHide:true,stdio:['ignore','ignore','pipe']});
  proc.once('exit',(code)=>{if(!server.listening)return;console.log('browser exit',code);finish(1)});
  proc.stderr.on('data',d=>{if(/Uncaught|FlowLyrics|FATAL/.test(String(d)))console.log(String(d).slice(0,250))});
- timeout=setTimeout(()=>{console.error('No renderer response');finish(1)},60000);
+ timeout=setTimeout(()=>{console.error('No renderer response');finish(1)},130000);
 });

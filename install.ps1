@@ -3,6 +3,8 @@ $ErrorActionPreference='Stop'
 $public=(Resolve-Path -LiteralPath $PublicDir).Path
 $index=Join-Path $public 'index.html'
 $plugin=Join-Path $public 'js\flowlyrics.js'
+$encoder=Join-Path $public 'js\flowlyrics-media.js'
+$bundle=Join-Path $PSScriptRoot 'flowlyrics-media.js'
 $backup=Join-Path $public 'index.flowlyrics-original'
 $marker='<script src="js/index-loader.js"></script>'
 $tag='<script src="js/flowlyrics.js"></script>'
@@ -18,6 +20,9 @@ if($Remove){
   if((Get-Content -LiteralPath $plugin -TotalCount 2) -match 'FlowLyrics for Mineradio'){
     Remove-Item -LiteralPath $plugin
   }
+  if((Test-Path -LiteralPath $encoder) -and ((Get-FileHash -LiteralPath $encoder).Hash -eq (Get-FileHash -LiteralPath $bundle).Hash)){
+    Remove-Item -LiteralPath $encoder
+  }
   Write-Output 'FlowLyrics removed. Restart Mineradio.'
   return
 }
@@ -25,6 +30,7 @@ if((Test-Path -LiteralPath $plugin) -and !((Get-Content -LiteralPath $plugin -To
 if(!$html.Contains($tag) -and !(Test-Path -LiteralPath $backup)){
   [IO.File]::WriteAllBytes($backup,$bytes)
 }
+Copy-Item -LiteralPath $bundle -Destination $encoder -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'flowlyrics.js') -Destination $plugin -Force
 if(!$html.Contains($tag)){
   [IO.File]::WriteAllText($index,$html.Replace($marker,$marker+$tag),$utf8)
