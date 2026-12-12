@@ -131,7 +131,12 @@
   canvas.id='flowlyrics-stage';
   canvas.setAttribute('aria-hidden','true');
   canvas.style.cssText='position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:3;display:none';
-  document.body.append(canvas);
+  // The desktop shell is transformed and therefore creates its own stacking context.
+  // Mount next to the native stage so the shell's controls stay above the artwork.
+  const nativeStage=document.getElementById('canvas-container');
+  const bar=document.getElementById('bottom-bar');
+  if(!nativeStage||!bar)return;
+  nativeStage.after(canvas);
   const ctx=canvas.getContext('2d',{alpha:false});
   const ink='#223f44';
   const pi=Math.PI;
@@ -229,44 +234,96 @@
     stroke(wave,.9,1.13);
   }
 
-  const key='flowlyrics.enabled.v1';
-  let enabled=true,score,source,track,media,token,length,duration,previous,failed=false;
-  try{enabled=localStorage.getItem(key)!=='off';}catch{}
+  // Only a deliberate selection enters this mode. Carry it across songs, not launches.
+  let enabled=false,score,source,track,media,token,length,duration,previous,failed=false;
   const button=document.createElement('button');
   button.type='button';button.id='flowlyrics-toggle';button.className='fx-mini-btn';
   button.style.cssText='width:100%;min-height:34px;margin:6px 0 12px;cursor:pointer';
   const group=document.querySelector('#lyric-display-mode-seg');
   group?.before(button);
+  const mode=document.createElement('button');
+  mode.type='button';mode.id='flowlyrics-mode';
+  mode.setAttribute('aria-keyshortcuts','Alt+Shift+L');
+  mode.innerHTML='<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 8h5m3 0h6M2 12h9m3 0h4M2 16h5M13 2v3m-1.5-1.5h3"/></svg><span></span>';
+  bar.append(mode);
+  const exit=document.createElement('button');
+  exit.type='button';exit.id='flowlyrics-exit';
+  exit.innerHTML='<span aria-hidden="true">←</span> 退出悬浮歌词 <kbd>Esc</kbd>';
+  exit.title='返回原版画面，音乐继续播放';
+  exit.setAttribute('aria-keyshortcuts','Escape');
+  exit.hidden=true;
+  canvas.after(exit);
   const style=document.createElement('style');
   style.textContent=`
     #flowlyrics-toggle[aria-pressed=true]{color:#233f43;background:#f5ebd8}
-    body.flowlyrics-on #bottom-bar,body.flowlyrics-on #top-right .icon-btn,
-    body.flowlyrics-on #bottom-handle{background-color:rgba(32,46,48,.72)}
+    #flowlyrics-mode,#flowlyrics-exit{
+      display:inline-flex;align-items:center;gap:7px;box-sizing:border-box;
+      padding:0 13px;height:33px;border-radius:18px;white-space:nowrap;
+      font:500 13px/1 "Microsoft YaHei UI",sans-serif;color:#fff;
+      background:rgba(25,36,40,.84);border:1px solid #ffffff38;
+      box-shadow:0 2px 10px #15222114;cursor:pointer;-webkit-app-region:no-drag;
+    }
+    #bottom-bar #flowlyrics-mode{position:absolute;left:50%;top:-39px;transform:translateX(-50%)}
+    #bottom-bar:not(.visible) #flowlyrics-mode,#bottom-bar.soft-hidden #flowlyrics-mode,
+    #flowlyrics-exit[hidden]{display:none}
+    #flowlyrics-exit{position:fixed;left:50%;transform:translateX(-50%);top:clamp(74px,10vh,94px);
+      z-index:5;color:#234045;background:#fffaf0e8;border-color:#243a4033}
+    #flowlyrics-exit kbd{font:11px/16px monospace;border:1px solid #25434740;border-radius:4px;padding:0 4px}
+    #flowlyrics-mode:hover,#flowlyrics-exit:hover{background:#213e42;color:white}
+    #flowlyrics-mode:focus-visible,#flowlyrics-exit:focus-visible{outline:2px solid #429a94;outline-offset:3px}
+    body.flowlyrics-on #bottom-bar.visible:not(.soft-hidden),body.flowlyrics-on #top-right .icon-btn,
+    body.flowlyrics-on #bottom-handle,body.flowlyrics-on .desktop-window-controls button,
+    body.flowlyrics-on #playlist-panel.peek{background-color:rgba(32,46,48,.82)!important}
     body.flowlyrics-on #canvas-container{opacity:0!important}
   `;
   document.head.append(style);
   function label(){
     button.textContent='悬浮歌词  ·  '+(enabled?'已开启':'已关闭')+'    Alt + Shift + L';
     button.setAttribute('aria-pressed',String(enabled));
+    mode.querySelector('span').textContent=enabled?'返回原版':'悬浮歌词';
+    mode.title=(enabled?'返回原版画面':'切换到悬浮歌词')+'  ·  Alt + Shift + L';
+    mode.setAttribute('aria-pressed',String(enabled));
   }
   function visible(show){
     if(canvas.hidden===!show && canvas.style.display===(show?'block':'none'))return;
     canvas.hidden=!show;
+    exit.hidden=!show;
     canvas.style.display=show?'block':'none';
     document.body.classList.toggle('flowlyrics-on',show);
     previous=undefined;
   }
-  function toggle(){
-    enabled=!enabled;failed=false;
-    try{localStorage.setItem(key,enabled?'on':'off');}catch{}
+  function selectMode(on){
+    enabled=on;failed=false;
     label();refresh();
+    window.holdBottomControlsVisible?.(1800);
   }
-  button.addEventListener('click',toggle);
+  for(const el of [button,mode,exit]){
+    el.addEventListener('click',e=>{
+      e.stopPropagation();
+      selectMode(el!==exit&&!enabled);
+    });
+  }
+  // Let MR own the edge detection and panel timers. Only help when the bar is
+  // completely hidden and its usual narrow hover target cannot be reached.
+  window.addEventListener('mousemove',e=>{
+    if(e.clientY<innerHeight-22||!window.audio||!window.playQueue?.[window.currentIdx]||
+      document.body.matches('.splash-active,.empty-home-active,.home-wallpaper-preview')||
+      document.querySelector('#playlist-panel.peek,#fx-panel.peek')||
+      window.isBottomControlsSuppressedForShelf?.())return;
+    if(!bar.classList.contains('visible')||bar.classList.contains('soft-hidden'))
+      window.revealBottomControls?.(900);
+  },{passive:true});
   window.addEventListener('keydown',e=>{
-    if(e.altKey && e.shiftKey && e.code==='KeyL' && !e.repeat && !e.ctrlKey && !e.metaKey){
-      e.preventDefault();toggle();
-    }
-  });
+    if(e.defaultPrevented||e.isComposing||window.isTypingTarget?.(e.target)||
+        document.querySelector('[role="dialog"][aria-modal="true"]:not([aria-hidden=true]).show, [id$="-modal"].show,dialog[open]'))return;
+    const shortcut=e.altKey&&e.shiftKey&&e.code==='KeyL'&&!e.ctrlKey&&!e.metaKey;
+    const escape=!canvas.hidden&&(e.key==='Escape'||e.code==='Escape')&&
+      !e.altKey&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey;
+    if(!shortcut&&!escape)return;
+    if(escape&&(window.miniQueueOpen||document.querySelector('#fx-panel.show,#playlist-panel.show,#search-results.show')))return;
+    e.preventDefault();e.stopImmediatePropagation();
+    if(!e.repeat)selectMode(!enabled);
+  },true);
   function refresh(){
     if(!enabled||failed||document.hidden||!window.audio||
        document.body.matches('.splash-active,.empty-home-active,.home-wallpaper-preview')||

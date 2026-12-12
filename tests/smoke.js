@@ -14,13 +14,62 @@
    [1,1].forEach((n,i)=>v.setUint16(20+2*i,n,true));v.setUint32(24,8000,true);v.setUint32(28,16000,true);
    v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,buffer.byteLength-44,true);
    dismissSplash({instant:true});
+   document.body.classList.add('desktop-shell');
+   document.documentElement.classList.add('desktop-shell-root');
+   const el=id=>document.getElementById(id);
+   const reachable=node=>{
+     const r=node.getBoundingClientRect();
+     const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+     const ok=r.width>0&&r.height>0&&getComputedStyle(node).visibility==='visible'&&node.contains(hit);
+     if(!ok)report.miss={id:node.id,rect:r.toJSON(),hit:hit?.id||hit?.className,bar:el('bottom-bar').className,
+       overflow:getComputedStyle(el('bottom-bar')).overflow,display:getComputedStyle(node).display};
+     return ok;
+   };
+   const move=(x,y)=>(document.elementFromPoint(x,y)||document).dispatchEvent(
+     new MouseEvent('mousemove',{bubbles:true,clientX:x,clientY:y}));
+   const bottom=async()=>{
+     move(innerWidth/2,innerHeight-5);await wait(540);await tick();
+   };
+   const hover=async node=>{
+     const r=node.getBoundingClientRect();
+     move(r.left+r.width/2,r.top+r.height/2);await wait(350);
+     check(reachable(node),'hover '+node.id);
+   };
+   const mode=el('flowlyrics-mode'),exit=el('flowlyrics-exit');
+   const esc=()=>document.body.dispatchEvent(new KeyboardEvent('keydown',
+     {bubbles:true,cancelable:true,key:'Escape',code:'Escape'}));
    const [song,second]=['River','Cloud'].map(name=>
      localSongFromAudioFile(new File([buffer],name+'.wav',{type:'audio/wav'})));
    check(importLocalAudioSongs([song,second]),'MR local import');
    for(let i=0;i<80&&(!window.audio||audio.paused||!audio.currentTime);i++)await wait(60);
    const a=window.audio;
    await tick();
-   check(!!a&&!a.paused&&a.currentTime>0&&!stage.hidden,'native autoplay');
+   check(!!a&&!a.paused&&a.currentTime>0&&stage.hidden&&exit.hidden,'native playback by default');
+   check(stage.parentNode===el('canvas-container').parentNode,'desktop stacking context');
+   await wait(800);
+   el('local-beat-later-btn').click();
+   await bottom();
+   check(reachable(mode),'visible mode switch in player');
+   await hover(mode);
+   mode.click();await tick();
+   check(!stage.hidden&&reachable(exit),'enter and locate exit');
+   check(reachable(document.querySelector('[data-window-action="close"]')),'window controls');
+   move(1,innerHeight/2);await wait(580);
+   check(el('playlist-panel').classList.contains('peek')&&reachable(el('playlist-panel')),'native playlist at left edge');
+   move(innerWidth*.6,innerHeight*.5);await wait(1550);
+   check(!el('playlist-panel').classList.contains('peek'),'playlist retracts');
+   setControlsHidden(true);await wait(400);
+   check(reachable(exit),'exit accessible while controls hidden');
+   await hover(exit);
+   await bottom();
+   check(reachable(el('progress-bar'))&&reachable(el('play-btn'))&&reachable(mode),'bottom edge restores playback controls');
+   const before=a.currentTime;
+   exit.click();await tick();
+   check(stage.hidden&&!a.paused&&a.currentTime>=before&&exit.hidden,'exit button preserves playback');
+   mode.click();await tick();
+   esc();await tick();
+   check(stage.hidden&&!a.paused,'Esc restores native playback');
+   mode.click();await tick();
    window.lyricsLines=parseLyricResponseToOriginalState(song,{
      yrc:'[0,4200](0,850,0)A (850,1000,0)quiet (1850,2350,0)river\n[4200,3600](4200,1800,0)Under (6000,1800,0)stars',
      tlyric:'[00:00.00]静静的河流\n[00:04.20]星光之下'
@@ -34,7 +83,13 @@
    a.currentTime=6;await tick();check(first!==stage.toDataURL(),'seek forward');
    a.currentTime=3;await tick();check(first===stage.toDataURL(),'seek back');
    await playQueueAt(1,{manual:true});await wait(320);await tick();
-   check(currentIdx===1&&!audio.paused,'MR next track');
+   check(currentIdx===1&&!audio.paused&&!stage.hidden,'MR next track retains mode');
+   await wait(800);
+   if(el('local-beat-modal').classList.contains('show')){
+     esc();await wait(650);await tick();
+     check(!stage.hidden&&!el('local-beat-modal').classList.contains('show'),'Esc respects native dialog');
+   }
+   el('local-beat-later-btn').click();
    audio.pause();audio.currentTime=2;await tick();
    const empty=stage.toDataURL();check(empty!==first&&!stage.hidden,'new track without lyrics');
    document.getElementById('custom-lyric-input').value='[00:01.00]风吹向远方\n[00:06.00]灯火渐亮';
@@ -49,6 +104,10 @@
    check(stage.hidden,'shortcut off');
    window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyL',shiftKey:true,altKey:true}));
    check(!stage.hidden,'shortcut on');
+   mode.click();await tick();
+   await playQueueAt(0,{manual:true});await tick();
+   check(stage.hidden&&currentIdx===0,'native mode survives track change');
+   mode.click();await tick();
    document.querySelector('#flowlyrics-toggle').click();await tick();check(stage.hidden,'disable');
    document.querySelector('#flowlyrics-toggle').click();await tick();check(!stage.hidden,'enable');
    window.currentIdx=-1;await tick();check(stage.hidden,'idle');

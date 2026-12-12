@@ -35,7 +35,7 @@ function finish(code){
 }
 server.listen(0,'127.0.0.1',()=>{
  proc=spawn(process.argv[2],['--headless','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required',
- '--mute-audio','--window-size=1280,800','--user-data-dir='+path.resolve('.lab/test-profile'),
+ '--mute-audio','--window-size='+(process.argv[4]||'1280,800'),'--user-data-dir='+path.resolve('.lab/test-profile'),
  'http://127.0.0.1:'+server.address().port],{windowsHide:true,stdio:['ignore','ignore','pipe']});
  proc.once('exit',(code)=>{if(!server.listening)return;console.log('browser exit',code);finish(1)});
  proc.stderr.on('data',d=>{if(/Uncaught|FlowLyrics|FATAL/.test(String(d)))console.log(String(d).slice(0,250))});
