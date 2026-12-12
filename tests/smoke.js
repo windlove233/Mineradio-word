@@ -187,6 +187,20 @@
    check(!stage.hidden&&stage.toDataURL()!==interlude,'return from long instrumental break');
    audio.currentTime=10;await tick();
    check(stage.toDataURL()===interlude,'seek back into break');
+   window.lyricsLines=['All these years','We were young','The road ahead','A quiet Sunday','A letter in my hand','I hear you calling','Take me home','To the river','We meet again','Before dawn','Where we began','Goodnight'].map((text,i)=>({
+     t:i*1.66,text,translation:['那些年','我们还年轻','前方的路','安静的星期天','手中的信','我听见你的呼唤','带我回家','去河边','我们再相逢','天亮之前','故事开始的地方','晚安'][i]
+   }));
+   const samples=[1,4.5,5.9,6.98,8.25,9.55,10.6,11.34,12.25,14.1,16.4,17.9,18.8,19.28,19.98];
+   let memoryFrame;
+   for(const [i,time] of samples.entries()){
+     audio.currentTime=time;await tick();
+     g.drawImage(stage,i%3*400,Math.floor(i/3)*sheet.height/5,400,sheet.height/5);
+     if(i===5)memoryFrame=stage.toDataURL();
+   }
+   report.scenes=sheet.toDataURL();
+   check(stage.getContext('2d').getImageData(4,4,1,1).data[0]<3,'fade to black');
+   audio.currentTime=samples[5];await tick();
+   check(stage.toDataURL()===memoryFrame,'exact memory scene on seek');
    window.currentIdx=-1;await tick();check(stage.hidden,'idle');
    report.pass=true;
  }catch(e){report.error=String(e.stack);report.body=document.body.className}

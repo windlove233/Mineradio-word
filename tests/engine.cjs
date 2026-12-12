@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {energy,plan,trail,camera,project}=require('../flowlyrics.js');
+const {rearLimit,scenes,energy,plan,trail,camera,project}=require('../flowlyrics.js');
 const rows=[.24,1.43,2,3,4.2,4.32,9,17,25,40].map((t,i)=>({t,text:i%2?'天色很美':'A quiet evening',translation:'译文'}));
 rows[0].words=[{t:.24,d:.88,c0:0,c1:1}];
 const score=plan(rows,'Song','Artist',45);
@@ -24,20 +24,51 @@ assert.equal(plan([{t:0,text:'Stay',words:[{t:0,d:14,c0:0,c1:4}]}],'Song','',16)
 assert.equal(plan([{t:0,text:'Hold',source:'yrc-line',duration:11}],'Song','',15).cues.length,1);
 assert.ok(Math.abs(camera(gap,22).u-2)<.1);
 for(const ratio of [9/16,1,16/9,32/9]){
- let head=-Infinity;
+ let head=-Infinity,echo=-Infinity;
  for(let frame=0;frame<2700;frame++){
    const c=camera(score,frame/60);
    assert.equal(c.roll,0,'camera stays level');
-   assert.ok(c.head>=head);head=c.head;
+   assert.ok(c.head>=head&&c.echo>=echo);head=c.head;echo=c.echo;
    const width=310*Math.max(1,ratio);
-   const rear=project(c,trail(score.cues,Math.floor((c.u-(width+220)/258)*96)/96));
-   assert.ok(rear.x*Math.cos(c.roll)-rear.y*Math.sin(c.roll)<-width/2);
+   const height=310*Math.max(1,1/ratio);
+   const rear=rearLimit(score.cues,c,width,height);
+   for(const grey of [false,true]){
+     const p=project(c,trail(score.cues,rear,grey));
+     assert.ok(Math.abs(p.x)>width/2||Math.abs(p.y)>height*.515,'tail outside frame');
+   }
    assert.ok(Number.isFinite(project(c,trail(score.cues,head)).y));
  }
+}
+const sequence=plan(Array.from({length:32},(_,i)=>({t:i*3,text:'Hello',translation:'世界'})),'','',96);
+let last,blackFirst=false,greyFirst=false,outside=false,returns=0;
+for(let frame=0;frame<96*60;frame++){
+ const c=camera(sequence,frame/60);
+ assert.equal(c.roll,0);
+ assert.ok(Math.abs(c.palette.memory+c.palette.blue+c.palette.paper-1)<1e-8);
+ if(last){
+   assert.ok(c.head>=last.head&&c.echo>=last.echo);
+   assert.ok(Math.abs(c.x-last.x)<12&&Math.abs(c.y-last.y)<12,'no camera cut');
+   assert.ok(Math.abs(c.palette.memory-last.palette.memory)<.04,'soft scene blend');
+   if(last.u<6&&c.u>=6||last.u<18&&c.u>=18)returns++;
+ }
+ if(c.head-c.echo>.2)blackFirst=true;
+ if(c.echo-c.head>.2)greyFirst=true;
+ if(Math.abs(project(c,trail(sequence.cues,c.echo,true)).x)>310)outside=true;
+ last=c;
+}
+assert.ok(blackFirst&&greyFirst&&outside&&returns===2);
+assert.ok(scenes(0).paper===1&&scenes(5).memory===1&&scenes(8).blue===1);
+for(const index of [6,18]){
+ const pivot=camera(sequence,index*3+.5);
+ const dir=sequence.cues[index].dir;
+ assert.ok((pivot.x-camera(sequence,index*3-1).x)*dir>0);
+ assert.ok((camera(sequence,index*3+3).x-pivot.x)*dir<0);
+ const before=camera(sequence,index*3-1);
+ assert.ok(before.u<index&&before.echo>index&&before.head>index);
 }
 const frozen=trail(score.cues,1.73);
 const pose=camera(score,2.6);
 camera(score,24);
 assert.deepEqual(camera(score,2.6),pose);
 assert.deepEqual(trail(score.cues,1.73),frozen);
-console.log('PASS: 10800 camera frames, seeks, rear clipping, English, Chinese, translations, word timing, sustained vocals, interludes and fallback');
+console.log('PASS: 10800 framing checks, 5760 scene and turn frames, seeks, rear clipping, English, Chinese, translations, word timing, sustained vocals, interludes and fallback');

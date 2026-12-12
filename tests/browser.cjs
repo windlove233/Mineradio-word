@@ -15,6 +15,8 @@ const server=http.createServer((req,res)=>{
     if(report.png)fs.writeFileSync('.lab/render.png',Buffer.from(report.png.split(',')[1],'base64'));
     if(report.record)fs.writeFileSync('.lab/record.png',Buffer.from(report.record.split(',')[1],'base64'));
     delete report.record;
+    if(report.scenes)fs.writeFileSync('.lab/scenes.png',Buffer.from(report.scenes.split(',')[1],'base64'));
+    delete report.scenes;
     if(report.sheet)fs.writeFileSync('.lab/motion.png',Buffer.from(report.sheet.split(',')[1],'base64'));
     delete report.sheet;
     delete report.png;console.log(report);res.end('ok');finish(report.pass?0:1);
