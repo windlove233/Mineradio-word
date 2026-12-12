@@ -117,16 +117,21 @@ for(const span of [1.25,1.66,3,4.8]){
  }
  assert.equal(seen.size,4);
  for(const cue of frame.group.slice(1)){
-   const held=t=>at(t).layers[0];
-   assert.equal(held(cue.t-.44).clock,held(cue.t-.18).clock);
-   assert.equal(held(cue.t-.44).x,held(cue.t-.18).x);
+   for(const delta of [-.4,-.18,0,.17]){
+     const t=cue.t+delta;
+     for(const layer of at(t).layers){
+       const after=at(t+1/60).layers.find(l=>l.j===layer.j);
+       assert.ok(after && after.clock>layer.clock && Math.abs(after.z-layer.z)>1e-5,
+         'both views keep moving through the dissolve');
+     }
+   }
  }
  for(const w of [310,496,1102]){
-   const c=frameShot(song,frame.end-span*.13,w,310);
-   assert.equal(c.pull,1);
+   const c=frameShot(song,frame.end-span*.02,w,310);
+   assert.ok(c.pull>.995);
    assert.ok(c.zoom*606<w&&c.zoom*400<310);
    assert.equal(c.layers[0].slot,4);
-   assert.equal(c.x,0);assert.equal(c.y,0);
+   assert.ok(Math.hypot(c.x,c.y)<.1);
  }
 }
 const dense=plan(Array.from({length:20},(_,i)=>({t:3*i,
@@ -155,10 +160,10 @@ for(const [i,v] of all.entries()){
  }
  assert.equal(projectPlane({...cam,z:v.plane.z},v.plane),null);
 }
-const farShot=frameShot(dense,all.at(-1).t+2.56,496,310).layers[0];
+const farShot=frameShot(dense,dense.frames[0].end-1e-7,496,310).layers[0];
 for(const v of all){
  const p=projectPlane(farShot,v.plane);
- assert.equal(p.blur,0);
+ assert.ok(p.blur<1e-5);
  assert.ok(Math.abs(p.size-v.fit*farShot.zoom)<1e-8);
 }
 assert.equal(JSON.stringify(plates.map(v=>v.plane)),original);

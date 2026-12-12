@@ -201,7 +201,7 @@
      if(i===11){
        wideFrame=stage.toDataURL();
        const c=stage.getContext('2d'),k=Math.min(stage.width/640,stage.height/448);
-       for(const [x,y] of [[0,-166],[273,0],[0,162],[-264,0]]){
+       for(const [x,y] of [[0,-169],[262,0],[0,159],[-264,0]]){
          const data=c.getImageData(Math.round(stage.width/2+x*k)-2,Math.round(stage.height*.485+y*k)-2,5,5).data;
          check(data.some((n,i)=>i%4===0&&n<145),'frame edge '+x+','+y);
        }

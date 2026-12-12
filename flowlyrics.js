@@ -18,7 +18,11 @@
   function layout(text, native, start, span, translation=false,style=faces) {
     const letters=chars(text);
     if(metrics)metrics.font='100px '+style[+translation];
-    const widths=letters.map(ch=>metrics ? (metrics.measureText(ch).width/100||unit(ch))+.009 : unit(ch));
+    const widths=letters.map(ch=>{
+      const advance=metrics ? metrics.measureText(ch).width/100||unit(ch) : unit(ch);
+      return advance*(/\s/.test(ch)?.86:unit(ch)===1?.955:.975);
+    });
+
     const width=widths.reduce((a,b)=>a+b,0);
     const rows=Math.min(5,Math.max(1,Math.ceil(width*(translation?11:15)/238)));
     const rowSize=Math.min(style===paperFaces?(translation?13:18):style===memoryFaces?(translation?14:20):(translation?15:22),238*rows/Math.max(1,width));
@@ -48,12 +52,12 @@
       let x=-length*font/2;
       for(const v of row) {
         v.x=x+v.w*font/2;
-        v.y=r*rowSize*1.16;
+        v.y=r*rowSize*1.09;
         v.font=font;
         x+=v.w*font;
       }
     });
-    return {glyphs:groups.flat(), height:rowSize*1.16*groups.length};
+    return {glyphs:groups.flat(), height:rowSize*1.09*groups.length};
   }
   function plan(lines,title,artist,duration) {
     const sorted=(lines||[]).filter(v=>v && !v.fallback && Number.isFinite(v.t) &&
@@ -181,7 +185,7 @@
       const unit=1+z/600;
       const [x,y]=index<0?leadIn[slot]:stops[slot];
       if(index<0)v.fit=Math.min(1.16,(slot===1?154:214)/v.extent,80/v.block);
-      const pt=(a,b)=>({x:a*unit,y:b*unit,z});
+      const pt=(a,b)=>({x:a*unit*.91,y:b*unit*.94,z});
       const bar=slot===4?null:bars[slot];
       const ends=bar?[pt(bar[0]+x-stops[slot][0],bar[1]+y-stops[slot][1]),
         pt(bar[2]+x-stops[slot][0],bar[3]+y-stops[slot][1])]:null;
@@ -562,8 +566,7 @@
     const enter=start===0?1:smooth((t-start+.68)/.66);
     const exit=last===score.cues.at(-1)?0:smooth(1-(end-t)/Math.min(.68,last.span*.26));
     const opacity=enter*(1-exit);
-    // Hold the outgoing view still. Dissolve between local views instead
-    // of sweeping the camera across the entire page once per lyric.
+    // Keep both cameras travelling throughout the overlap.
     const layers=[];
     let focus=0;
     for(let j=0;j<group.length;j++){
@@ -573,22 +576,26 @@
       const ramp=at=>smooth((t-at+.47)/.72);
       const weight=(j?ramp(beat):1)*(j===group.length-1?1:1-ramp(next));
       if(weight<=0)continue;
-      const still=next-Math.min(.66,v.span*.48);
-      const clock=Math.min(t,still);
-      const q=smooth((clock-beat)/Math.max(.3,still-beat));
+      const clock=t;
+      const duration=next-beat;
+      const phase=clamp((t-beat+.47)/(duration+.72));
+      // Mild easing with nonzero entry and exit velocity.
+      const q=mix(phase,smooth(phase),.28);
       const wide=Math.min(w/640,h/448);
-      const pull=slot===4?smooth((t-beat+.12)/Math.max(.92,v.span*.78)):0;
+      const pull=slot===4?smooth((t-beat+.47)/(duration+.47)):0;
       const dir=j%2?-1:1;
       const plane=v.plane;
-      const travel=clamp((still-beat)/1.2,.6,1);
-      const reveal=clamp(v.span/1.9,.66,1);
+      const travel=clamp(duration/1.6,.96,1);
+      const reveal=clamp(v.span/1.9,.78,1);
       const approach=clamp(1.05/v.fit,1,1.38);
       const zoom=slot===4?wide*Math.pow(1.86,reveal*(1-pull)):
         [1.22,1.18,1.23,1.20][slot]*approach*Math.pow(1.24,dir*travel*(q-.5));
       // Fixed lens throughout a shot. Dolly in Z instead of resizing text.
       const lens=wide*600,distance=lens*plane.unit/zoom;
-      const x=slot===4?8*(1-pull):plane.x*.9+dir*(q-.5)*8;
-      const y=slot===4?13*(1-pull):plane.y*.92+(q-.5)*4;
+      // A shared lateral arc carries motion through the zoom reversals.
+      const arc=(t-start)*.57;
+      const x=slot===4?8*(1-pull):plane.x*.9+9*sin(arc)+dir*(q-.5)*6;
+      const y=slot===4?13*(1-pull):plane.y*.92+5*cos(arc)+(q-.5)*4;
       const z=plane.z-distance;
       layers.push({j,slot,x,y,z,lens,distance,zoom,pull,clock,weight});
       focus=Math.max(focus,4*weight*(1-weight));
