@@ -191,10 +191,12 @@
      t:i*1.66,text,translation:['那些年','我们还年轻','前方的路','安静的星期天','手中的信','我听见你的呼唤','带我回家','去河边','我们再相逢','天亮之前','故事开始的地方','晚安'][i]
    }));
    const samples=[1,4.5,5.9,6.98,8.25,9.55,10.8,12.6,14.2,15.8,16.88,17.81,18.8,19.28,19.98];
-   let memoryFrame,wideFrame;
+   let memoryFrame,wideFrame,nearFrame;
    for(const [i,time] of samples.entries()){
      audio.currentTime=time;await tick();
      g.drawImage(stage,i%3*400,Math.floor(i/3)*sheet.height/5,400,sheet.height/5);
+     check(!stage.hidden,'active scene '+i);
+     if(i===7)nearFrame=stage.toDataURL();
      if(i===5)memoryFrame=stage.toDataURL();
      if(i===11){
        wideFrame=stage.toDataURL();
@@ -211,6 +213,8 @@
    check(stage.toDataURL()===memoryFrame,'exact memory scene on seek');
    audio.currentTime=samples[11];await tick();
    check(stage.toDataURL()===wideFrame,'return to full five-line composition');
+   audio.currentTime=samples[7];await tick();
+   check(!stage.hidden&&stage.toDataURL()===nearFrame,'foreground cache rebuilt on seek');
    window.currentIdx=-1;await tick();check(stage.hidden,'idle');
    report.pass=true;
  }catch(e){report.error=String(e.stack);report.body=document.body.className}

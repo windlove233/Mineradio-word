@@ -164,6 +164,20 @@
       frames.push({group,start:group[0].t,end:group.at(-1).t+group.at(-1).span});
       start+=23;
     }
+    // Fit before a cue is visible. These measurements stay fixed during playback.
+    for(const v of cues){
+      v.extent=Math.max(1,...[v.main,v.sub].map(row=>row.glyphs.reduce(
+        (r,g)=>Math.max(r,2*Math.abs(g.x)+g.font*g.w),0)));
+      v.block=v.main.height+(v.translation?v.sub.height+2:0);
+    }
+    for(const {group} of frames)group.forEach((v,j)=>{
+      const slot=slotFor(j,group.length);
+      v.fit=Math.min(slot===4?1.35:1.14,[305,134,192,276,231][slot]/v.extent,
+        [73,80,52,55,53][slot]/v.block);
+      // Reserve a closer, readable size while this line is in focus.
+      v.close=Math.max(v.fit,Math.min(1.13,208/v.extent,81/v.block));
+      v.foreground=j>0&&slot!==4&&(j%2===1||group[j-1].fit<.86);
+    });
     return {cues,position,duration,frames};
   }
   function scenes(u){
@@ -300,7 +314,7 @@
   const slotFor=(j,count)=>j===count-1?4:order[j%4];
   const stops=[[43,-114],[-177,-35],[148,-8],[-55,122],[21,50]];
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={nearPose,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   if(document.getElementById('flowlyrics-stage'))return;
@@ -492,7 +506,7 @@
     lettering(v,age,alpha,defocus,v.gap);
     ctx.restore();
   }
-  function lettering(v,age,alpha,defocus,gap){
+  function lettering(v,age,alpha,defocus,gap,paint=ctx){
     const block=v.main.height+(v.translation?v.sub.height+gap:0);
     for(const [row,sub] of [[v.main,false],[v.sub,true]]){
       let font='';
@@ -501,18 +515,18 @@
         const a=v.memory?smooth((d+.035)/.105):smooth((d+.18)/Math.min(.42,v.span*.36));
         if(!a)continue;
         const breathe=glyph.hold>.46?smooth(d/glyph.hold):0;
-        ctx.globalAlpha=alpha*a*(sub?.88:1);
+        paint.globalAlpha=alpha*a*(sub?.88:1);
         const face=glyph.font+'px '+v.style[+sub];
-        if(font!==face)ctx.font=font=face;
+        if(font!==face)paint.font=font=face;
         const blur=v.memory?0:scale*(defocus*1.65+(1-a)*1.45);
         const filter=blur>.45?'blur('+Math.round(blur*2)/2+'px)':'none';
-        if(ctx.filter!==filter)ctx.filter=filter;
+        if(paint.filter!==filter)paint.filter=filter;
         const y=glyph.y-block/2+glyph.font*.56+(sub?v.main.height+gap:0);
         const x=glyph.x*(1+.018*breathe),baseline=y+2*(1-a)-breathe*.55;
-        if(!defocus&&a===1&&glyph.ch.trim()){
-          ctx.strokeStyle='#f7f9f5';ctx.lineWidth=1.55;ctx.strokeText(glyph.ch,x,baseline);
+        if(paint===ctx&&!defocus&&a===1&&glyph.ch.trim()){
+          paint.strokeStyle='#f7f9f5';paint.lineWidth=1.55;paint.strokeText(glyph.ch,x,baseline);
         }
-        ctx.fillText(glyph.ch,x,baseline);
+        paint.fillText(glyph.ch,x,baseline);
       }
     }
   }
@@ -568,13 +582,50 @@
     const center=key=>layers.reduce((n,a)=>n+a[key]*a.weight,0);
     return {group,layers,time:t,x:center('x'),y:center('y'),zoom:center('zoom'),pull:center('pull'),opacity,focus};
   }
+  // A nearer plane moves faster than the focused line. Its lettering never
+  // changes size in view. The smaller copy returns only after this one clears.
+  function nearPose(v,t,w,h){
+    const span=Math.min(3.6,v.span),age=t-v.t;
+    const q=smooth((age+.2)/span);
+    const alpha=.48*smooth((age+.12)/.31)*(1-smooth((age/span-.54)/.33));
+    return {alpha,x:w*(.405-.095*q),y:h*(.342-.09*q),q};
+  }
+  const nearInk=document.createElement('canvas');
+  const nearSoft=document.createElement('canvas');
+  let cachedCue=null;
+  function drawNear(old,v,t,opacity){
+    const pos=nearPose(v,t,width,height);
+    if(pos.alpha<.002||!old)return;
+    // Cache only one out-of-focus plane, never a full-size texture per line.
+    const resolution=3,pad=12;
+    if(cachedCue!==old){
+      nearInk.width=nearSoft.width=Math.ceil((old.extent+pad*2)*resolution);
+      nearInk.height=nearSoft.height=Math.ceil((old.block+pad*2)*resolution);
+      const c=nearInk.getContext('2d');
+      c.setTransform(resolution,0,0,resolution,nearInk.width/2,nearInk.height/2);
+      c.textAlign='center';c.textBaseline='middle';c.fillStyle='#292535';
+      lettering(old,old.span+1,1,0,2,c);
+      const blur=nearSoft.getContext('2d');
+      blur.filter='blur(2.6px)';blur.drawImage(nearInk,0,0);
+      cachedCue=old;
+    }
+    const k=Math.max(scale*2.6,Math.min(scale*5.6,width*.68/old.extent));
+    const ratio=k/resolution;
+    const right=pos.x+pad*k,bottom=pos.y+pad*k;
+    const w=nearSoft.width*ratio,h=nearSoft.height*ratio;
+    ctx.save();ctx.setTransform(1,0,0,1,0,0);
+    ctx.globalAlpha=opacity*pos.alpha;
+    ctx.drawImage(nearSoft,right-w,bottom-h,w,h);
+    ctx.restore();
+  }
   function drawFrame(shot){
     for(const layer of shot.layers)drawPlate(shot,layer);
   }
   function drawPlate(shot,layer){
     const {group}=shot,extra=group.length-5;
-    const {x,y,zoom,pull,clock:t,weight}=layer;
+    const {x,y,zoom,pull,clock:t,weight,slot}=layer;
     const opacity=shot.opacity*weight;
+    const current=group[layer.j];
     ctx.save();ctx.scale(zoom,zoom);ctx.translate(-x,-y);
     ctx.lineCap='butt';ctx.strokeStyle='#222128';
     const first=layer.j<extra?layer.j:extra;
@@ -589,14 +640,17 @@
       const age=shot.time-v.t;
       if(age<-.32)continue;
       const fade=smooth((age/v.span-.55)/.47);
+      // Do not show the wide copy while the foreground or close view is visible.
+      if(j<layer.j&&slot!==4&&(v.fit!==v.close||current.foreground&&j===layer.j-1))continue;
       const light=i===4?1:mix(j===layer.j?1-.22*fade:.35,.81,pull);
-      const alpha=opacity*light*smooth((age+.055)/.25);
+      const revealWide=slot===4&&j<layer.j&&v.close!==v.fit?
+        smooth((shot.time-current.t-.38)/.32):1;
+      const alpha=opacity*light*revealWide*smooth((age+.055)/.25);
       const [cx,cy]=stops[i];
-      const extent=Math.max(1,...[v.main,v.sub].map(row=>row.glyphs.reduce((r,g)=>Math.max(r,2*Math.abs(g.x)+g.font*g.w),0)));
-      const limit=[305,134,192,276,231][i];
-      const block=v.main.height+(v.translation?v.sub.height+2:0);
-      const size=Math.min(i===4?1.35:1.14,limit/extent,[73,80,52,55,53][i]/block);
-      ctx.save();ctx.translate(cx,cy);ctx.scale(size,size);
+      const {extent,block}=v;
+      const size=j===layer.j?v.close:v.fit;
+      const inset=i===1&&j===layer.j?Math.max(0,extent*size/2-73):0;
+      ctx.save();ctx.translate(cx+inset,cy);ctx.scale(size,size);
       if(i<4&&j===layer.j&&age<v.span){
         const vertical=i===0;
         const beat=v.span*.16;
@@ -616,6 +670,7 @@
       ctx.restore();
     }
     ctx.restore();
+    if(current.foreground)drawNear(group[layer.j-1],current,shot.time,opacity);
   }
   function framePaper(shot,t){
     const phase=smooth((t-shot.group[0].t)/(shot.group.at(-3).t-shot.group[0].t));
