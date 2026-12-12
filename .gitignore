@@ -4,6 +4,7 @@
 !/LICENSE
 !/install.ps1
 !/flowlyrics.js
+!/flowlyrics-nvenc.cjs
 !/flowlyrics-media.js
 !/MPL-2.0.txt
 !/tests/

@@ -13,7 +13,9 @@
   const faces=['"Times New Roman","SimSun",serif','"Microsoft YaHei","DengXian",sans-serif'];
   const paperFaces=['"Courier New","DengXian Light",monospace','"DengXian Light","Microsoft YaHei",sans-serif'];
   const memoryFaces=['"Segoe UI Light","DengXian Light",sans-serif',paperFaces[1]];
-  const metrics=typeof document==='undefined'?null:document.createElement('canvas').getContext('2d');
+  const workerMode=typeof document==='undefined'&&typeof self!=='undefined'&&typeof self.postMessage==='function';
+  const newSurface=()=>workerMode?new OffscreenCanvas(1,1):document.createElement('canvas');
+  const metrics=workerMode||typeof document!=='undefined'?newSurface().getContext('2d'):null;
   const unit = ch => /[^\x00-\xff]/.test(ch) ? 1 : .596;
   function layout(text, native, start, span, translation=false,style=faces) {
     const letters=chars(text);
@@ -548,6 +550,21 @@
     module.exports={scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
+  // Run the same scene code in a dedicated worker when WebCodecs is available.
+  if(workerMode){
+    self.onmessage=async({data})=>{
+      try{
+        const result=await renderMovie(data,new AbortController().signal,
+          progress=>self.postMessage({progress}));
+        self.postMessage({result});
+      }catch(err){
+        self.postMessage({error:err.userMessage||'后台编码失败，请尝试其他画质',reason:err.name});
+      }
+    };
+    self.postMessage({ready:!!metrics,codecs:typeof VideoEncoder==='function'&&typeof AudioEncoder==='function'});
+    return;
+  }
+  const scriptUrl=document.currentScript?.src;
   if(document.getElementById('flowlyrics-stage'))return;
   const canvas=document.createElement('canvas');
   canvas.id='flowlyrics-stage';
@@ -576,11 +593,11 @@
     const ink='#1e3036';
     const pi=Math.PI;
     let width,height,scale,paper;
-    const diffusion=document.createElement('canvas');
+    const diffusion=newSurface();
     const soft=diffusion.getContext('2d');
-    const channels=document.createElement('canvas');
+    const channels=newSurface();
     const rgb=channels.getContext('2d');
-    const fog=document.createElement('canvas');
+    const fog=newSurface();
     fog.width=96;fog.height=64;
     const grain=fog.getContext('2d');
     // A fixed, low-resolution texture gives the frame scene a cloudy paper edge.
@@ -590,7 +607,7 @@
       grain.fillRect(x,y,1,1);
     }
     function resize(fixedWidth,fixedHeight) {
-      const ratio=Math.min(devicePixelRatio||1,2,2560/Math.max(1,innerWidth));
+      const ratio=fixedWidth?1:Math.min(devicePixelRatio||1,2,2560/Math.max(1,innerWidth));
       const w=fixedWidth||Math.max(1,Math.round(innerWidth*ratio)),h=fixedHeight||Math.max(1,Math.round(innerHeight*ratio));
       if(w===width && h===height)return false;
       canvas.width=width=w;canvas.height=height=h;
@@ -599,7 +616,7 @@
       channels.height=Math.max(1,Math.round(h*channels.width/w));
       diffusion.width=Math.max(1,Math.round(w/Math.max(3,scale*2.8)));
       diffusion.height=Math.max(1,Math.round(h/Math.max(3,scale*2.8)));
-      paper=document.createElement('canvas');
+      paper=newSurface();
       paper.width=w;paper.height=h;
       const c=paper.getContext('2d');
       const g=c.createRadialGradient(w*.46,h*.41,0,w*.46,h*.41,Math.hypot(w,h)*.62);
@@ -657,7 +674,22 @@
       }
       ctx.strokeStyle=ink;
     }
-    let trace,filmGrain,gate;
+    let trace,filmGrain,gate,stock,stockFrame;
+    function fixedStock(t){
+      // At 120 fps each 25 Hz film exposure spans four or five wave frames.
+      if(!workerMode){film(t,1);return;}
+      const frame=floor(t*25);
+      if(!stock||stockFrame!==frame){
+        film(t,1);
+        if(!stock){stock=newSurface();stock.width=width;stock.height=height;}
+        stock.getContext('2d',{alpha:false}).drawImage(canvas,0,0);
+        stockFrame=frame;
+      }else{
+        ctx.setTransform(1,0,0,1,0,0);
+        ctx.globalAlpha=1;
+        ctx.drawImage(stock,0,0);
+      }
+    }
     function film(t,alpha,direction=1){
       ctx.save();
       ctx.setTransform(1,0,0,1,0,0);
@@ -668,7 +700,7 @@
       wash.addColorStop(0,'#fff4c8');wash.addColorStop(.58,'#f4e2a7');wash.addColorStop(1,'#c6a36a');
       ctx.globalAlpha=alpha;ctx.fillStyle=wash;ctx.fillRect(0,0,width,height);
       if(!filmGrain){
-        const tile=document.createElement('canvas');tile.width=tile.height=256;
+        const tile=newSurface();tile.width=tile.height=256;
         const c=tile.getContext('2d'),pixels=c.createImageData(256,256);
         let seed=1729;
         for(let i=0;i<pixels.data.length;i+=4){
@@ -739,7 +771,7 @@
     }
     function filmGate(alpha){
       if(!gate){
-        gate=document.createElement('canvas');gate.width=560;gate.height=320;
+        gate=newSurface();gate.width=560;gate.height=320;
         const painter=gate.getContext('2d'),image=painter.createImageData(560,320);
         for(let y=0;y<320;y++)for(let x=0;x<560;x++){
           const u=Math.abs((x+.5)/280-1),v=Math.abs((y+.5)/160-1);
@@ -941,7 +973,7 @@
       let levels=textures.get(v);
       if(!levels){
         if(textures.size>=8)textures.delete(textures.keys().next().value);
-        const base=document.createElement('canvas');
+        const base=newSurface();
         base.width=Math.ceil((v.extent+pad*2)*density);
         base.height=Math.ceil((v.block+pad*2)*density);
         const c=base.getContext('2d');
@@ -956,7 +988,7 @@
         const weight=1-Math.abs(level-n);
         if(weight<.001)continue;
         if(!levels[n]){
-          const img=document.createElement('canvas');
+          const img=newSurface();
           img.width=levels[0].width;img.height=levels[0].height;
           const c=img.getContext('2d');
           c.filter='blur('+(n*n*.15*density)+'px)';
@@ -1083,7 +1115,7 @@
       const scope=scopeAt(score,t);
       if(scope?.mix===1){
         // No camera, projected trails or lyric backgrounds in the sustained shot.
-        film(rawTime,1);
+        fixedStock(rawTime);
         ctx.setTransform(scale,0,0,scale,width/2,height*.485);
         ctx.lineCap=ctx.lineJoin='round';
         drawScope(scope,rawTime,bins,beats,1,rate,score,null);
@@ -1207,16 +1239,50 @@
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
       stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
-    <span>一键导出 MV</span></button><div class="fx-sub" role="status"></div>`;
+    <span>一键导出 MV</span></button>
+    <select aria-label="MV 导出画质">
+      <option>720p · 30 fps　快速预览</option>
+      <option selected>1080p · 30 fps　高清</option>
+      <option>1080p · 60 fps　流畅</option>
+      <option>4K · 30 fps　超高清</option>
+    </select>
+    <progress hidden max="100" aria-label="导出进度"></progress>
+    <div class="fx-sub" role="status"></div>`;
   style.textContent+=`
     #flowlyrics-export{margin:4px 0 12px}
     #flowlyrics-export button{width:100%;height:38px;display:flex;gap:8px;align-items:center;justify-content:center;
       border-radius:11px;font-size:13px;background:linear-gradient(105deg,rgba(244,210,138,.16),rgba(244,210,138,.04))}
     #flowlyrics-export button:hover{background:rgba(244,210,138,.22)}
+    #flowlyrics-export select{box-sizing:border-box;width:100%;margin-top:7px;padding:6px 9px;border:1px solid #ffffff24;
+      border-radius:8px;color:#eee7d8;background:#ffffff0a;font:inherit;font-size:12px;cursor:pointer;color-scheme:dark}
+    #flowlyrics-export option{background:#222629}
+    #flowlyrics-export progress{width:100%;height:6px;margin-top:7px;accent-color:#f4d28a}
     #flowlyrics-export .fx-sub{margin:6px 0 0;text-align:center;overflow-wrap:anywhere}`;
   const exportButton=exportBox.querySelector('button'),label=exportButton.querySelector('span');
   const status=exportBox.querySelector('[role=status]');
-  status.textContent='整首歌曲 · 1080p · 30 fps';
+  const quality=exportBox.querySelector('select'),meter=exportBox.querySelector('progress');
+  const profiles=[[1280,720,30,5],[1920,1080,30,12],[1920,1080,60,18],[3840,2160,30,38]];
+  status.textContent='整首歌曲 · 保留原声';
+  function offerNvenc(){
+    if(document.documentElement.dataset.flowlyricsNvenc!=='1'||profiles.length>4)return;
+    profiles.push([2560,1440,120,48]);
+    quality.add(new Option('2.5K · 120 fps　NVIDIA NVENC'));
+    quality.selectedIndex=4;
+    status.textContent='2560 × 1440 · HEVC · 约 360–600 MB/分钟';
+  }
+  offerNvenc();
+  window.addEventListener('DOMContentLoaded',offerNvenc,{once:true});
+  quality.onchange=()=>{
+    const [,,fps,mbps]=profiles[quality.selectedIndex];
+    const seconds=window.audio?.duration;
+    status.textContent=fps===120?'2560 × 1440 · HEVC · 约 360–600 MB/分钟':
+      Number.isFinite(seconds)?'预计 '+Math.ceil(seconds*(mbps+.192)/8)+' MB · '+fps+' fps':'整首歌曲 · 保留原声';
+  };
+  function showProgress({percent,remaining,ext}){
+    meter.value=percent;
+    const eta=remaining>0?' · 约剩 '+floor(remaining/60)+' 分 '+remaining%60+' 秒':'';
+    status.textContent=percent===100?'正在合并音画…':ext.toUpperCase()+' · '+percent+'%'+eta;
+  }
   let job;
   function syncExport(){
     if(!enabled){
@@ -1230,7 +1296,7 @@
   const panel=document.getElementById('fx-panel');
   if(panel)new MutationObserver(syncExport).observe(panel,{childList:true});
   exportButton.onclick=async()=>{
-    if(job){job.abort();return;}
+    if(job){job.abort();status.textContent='正在取消…';return;}
     if(!enabled)return;
     const song=window.playQueue?.[window.currentIdx],a=window.audio;
     const url=song?.localUrl||a?.currentSrc||a?.src;
@@ -1239,77 +1305,221 @@
     }
     job=new AbortController();
     const {signal}=job;
+    quality.disabled=true;meter.value=0;meter.hidden=false;
     label.textContent='取消导出';
     status.textContent='正在读取音频…';
     try{
       const title=song.name||song.title||'FlowLyrics';
       const lines=structuredClone((window.lyricsLines||[]).filter(v=>v&&!window.isNoLyricText?.(v.text)));
-      const result=await encodeSong({url,title,artist:song.artist,lines,offset:timingOffset(),
-        beats:Array.from(playbackBeats()||[],b=>typeof b==='number'?b:b.time),signal});
+      const result=await encodeSong(url,{title,artist:song.artist,lines,offset:timingOffset(),
+        profile:profiles[quality.selectedIndex],beats:Array.from(playbackBeats()||[],b=>typeof b==='number'?b:b.time)},signal);
       signal.throwIfAborted();
+      if(result.saved){
+        status.textContent='已保存 '+(result.size/1e6).toFixed(1)+' MB · 下载 / FlowLyrics / '+result.saved;
+        window.showToast?.('MV 已保存到下载目录的 FlowLyrics 文件夹');
+        return;
+      }
       const link=document.createElement('a');
       link.download=title.replace(/[\\/:*?"<>|]/g,'_').slice(0,100)+' - FlowLyrics.'+result.ext;
       link.href=URL.createObjectURL(result.blob);
       document.body.append(link);
       link.click();link.remove();
       setTimeout(()=>URL.revokeObjectURL(link.href),60000);
-      status.textContent='已发起保存 · '+link.download;
+      status.textContent='已发起保存 · '+(result.blob.size/1e6).toFixed(1)+' MB · '+link.download;
       window.showToast?.('MV 已生成，请查看下载或保存窗口');
     }catch(err){
       status.textContent=signal.aborted?'已取消导出':(err.userMessage||'导出失败，请尝试本地音频或检查编码支持');
       if(!signal.aborted)console.warn('FlowLyrics export',err.name);
     }finally{
-      job=null;label.textContent='一键导出 MV';
+      job=null;quality.disabled=false;meter.hidden=true;label.textContent='一键导出 MV';
     }
   };
-  async function encodeSong({url,title,artist,lines,offset,beats,signal}){
+  async function encodeSong(url,options,signal){
+    const response=await fetch(url,{signal});
+    if(!response.ok)throw Object.assign(Error(),{userMessage:'无法读取完整音源，请尝试本地文件'});
+    const bytes=await response.arrayBuffer();
+    signal.throwIfAborted();
+    status.textContent='正在解码音频…';
+    const audio=await new OfflineAudioContext(2,1,48000).decodeAudioData(bytes);
+    signal.throwIfAborted();
+    const pcm=Array.from({length:Math.min(2,audio.numberOfChannels)},(_,i)=>audio.getChannelData(i));
+    const task={...options,pcm,sampleRate:audio.sampleRate};
+    status.textContent='正在准备编码器…';
+    if(scriptUrl&&typeof Worker==='function'&&typeof OffscreenCanvas==='function'){
+      const result=await backgroundMovie(task,signal);
+      if(result)return result;
+    }
+    signal.throwIfAborted();
+    if(task.profile[2]===120)throw Object.assign(Error(),{userMessage:'后台线程不可用，无法启动 NVENC'});
+    return renderMovie(task,signal,showProgress);
+  }
+  function backgroundMovie(task,signal){
+    return new Promise((resolve,reject)=>{
+      let worker;
+      try{worker=new Worker(scriptUrl,{name:'FlowLyrics export'});}
+      catch{return resolve(null);}
+      let started=false,channel;
+      const native=task.profile[2]===120;
+      const tag='flowlyrics-nvenc-v1',id=native?crypto.randomUUID():null;
+      const timeout=setTimeout(()=>finish(null),8000);
+      const cancel=()=>finish(null,signal.reason);
+      function finish(result,error){
+        clearTimeout(timeout);
+        signal.removeEventListener('abort',cancel);
+        if(channel&&!result?.saved)window.postMessage({tag,id,cancel:true},location.origin);
+        channel?.port1.close();
+        worker.terminate();
+        if(error)reject(error);else resolve(result);
+      }
+      signal.addEventListener('abort',cancel,{once:true});
+      worker.onerror=e=>{
+        e.preventDefault();
+        finish(null,started?Error('Worker failed'):null);
+      };
+      worker.onmessageerror=()=>finish(null,Error('Worker message failed'));
+      worker.onmessage=({data})=>{
+        if('ready' in data){
+          if(!data.ready||(!native&&!data.codecs))return finish(null);
+          clearTimeout(timeout);
+          try{
+            const transfers=task.pcm.map(samples=>samples.buffer);
+            if(native){
+              channel=new MessageChannel();
+              window.postMessage({tag,id},location.origin,[channel.port2]);
+              task.port=channel.port1;transfers.push(task.port);
+            }
+            worker.postMessage(task,transfers);
+            started=true;
+          }catch{finish(null);}
+        }else if(data.progress)showProgress(data.progress);
+        else if(data.error)finish(null,Object.assign(Error(data.reason),{userMessage:data.error}));
+        else finish(data.result);
+      };
+    });
+  }
+  // Stream to immutable Blob slices. Muxers may seek back to patch a header.
+  // Keep only the current write batch in JS memory, not a growable movie buffer.
+  function movieSink(media){
+    let parts=[],size=0;
+    const stream=new WritableStream({write({position,data}){
+      const chunk=new Blob([data]);
+      if(position===size)parts.push(chunk);
+      else{
+        const file=new Blob(parts);
+        const gap=position>size?new Uint8Array(position-size):null;
+        parts=[file.slice(0,position),...(gap?[gap]:[]),chunk,file.slice(position+data.byteLength)];
+      }
+      size=Math.max(size,position+data.byteLength);
+    }});
+    return {target:new media.StreamTarget(stream,{chunked:true,chunkSize:4*1024*1024}),
+      file:ext=>new Blob(parts,{type:'video/'+ext})};
+  }
+  async function renderNative({title,artist,lines,offset,beats,pcm,port},progress){
+    const surface=new OffscreenCanvas(2560,1440),renderer=createRenderer(surface);
+    const ctx=surface.getContext('2d');
+    const samples=pcm[0].length,frames=Math.ceil(samples/400);
+    const movie=plan(lines,title,artist,samples/48000);
+    renderer.resize(2560,1440);
+    function send(data,timeout=120000){
+      return new Promise((resolve,reject)=>{
+        const fail=message=>reject(Object.assign(Error(),{userMessage:message}));
+        const timer=setTimeout(()=>fail('NVENC 模块无响应，请重启播放器'),timeout);
+        port.onmessage=({data:reply})=>{
+          clearTimeout(timer);
+          if(reply.error)fail(reply.error);else resolve(reply);
+        };
+        if(data)port.postMessage(data,data instanceof ArrayBuffer?[data]:[]);
+      });
+    }
+    await send(null,8000);
+    await send({title,samples,channels:pcm.length});
+    for(let start=0;start<samples;start+=48000){
+      const n=Math.min(48000,samples-start),data=new Float32Array(n*pcm.length);
+      for(let j=0;j<n;j++)for(let c=0;c<pcm.length;c++)data[j*pcm.length+c]=pcm[c][start+j];
+      await send(data.buffer);
+    }
+    const began=performance.now(),bins=new Uint8Array(1024);
+    let last=began-300,pending=null;
+    for(let i=0;i<frames;i++){
+      const raw=i/120;
+      fillWave(bins,pcm,i*400);
+      renderer.draw(movie,lyricTime(raw,offset),bins,raw,beats,48000);
+      const pixels=ctx.getImageData(0,0,2560,1440).data;
+      // Draw the next frame while FFmpeg drains the last one. Never queue
+      // a whole sequence of uncompressed 14 MiB frames in the player.
+      if(pending)await pending;
+      pending=send(pixels.buffer);
+      const now=performance.now();
+      if(now-last>250){
+        progress({percent:floor(100*i/frames),remaining:now-began<1200?0:Math.ceil((frames-i-1)*(now-began)/(i+1)/1000),ext:'NVENC'});
+        last=now;
+      }
+    }
+    await pending;
+    progress({percent:100,ext:'NVENC'});
+    return send({end:true});
+  }
+  function fillWave(bins,pcm,start){
+    for(let k=0;k<bins.length;k++){
+      const l=pcm[0][start+k]||0,r=pcm.length===2?pcm[1][start+k]||0:l;
+      bins[k]=clamp(128+64*(l+r),0,255);
+    }
+  }
+  async function renderMovie(task,signal,progress){
+    if(task.port)return renderNative(task,progress);
+    const {title,artist,lines,offset,beats,pcm,sampleRate,profile}=task;
     const media=await import('./flowlyrics-media.js');
     signal.throwIfAborted();
-    const response=await fetch(url,{signal});
-    if(!response.ok)throw Error('audio unavailable');
-    const audio=await new OfflineAudioContext(2,1,48000).decodeAudioData(await response.arrayBuffer());
-    signal.throwIfAborted();
-    const width=1920,height=1080,fps=30,bitrate=6000000;
-    const numberOfChannels=Math.min(2,audio.numberOfChannels),sampleRate=audio.sampleRate;
+    const [width,height,fps,mbps]=profile,bitrate=mbps*1000000;
+    const numberOfChannels=pcm.length,seconds=pcm[0].length/sampleRate;
     const videoCodec=await media.getFirstEncodableVideoCodec(['avc','vp9','vp8'],{width,height,bitrate});
     const audioCodec=await media.getFirstEncodableAudioCodec(videoCodec==='avc'?['aac','opus']:['opus'],
       {numberOfChannels,sampleRate,bitrate:192000});
     if(!videoCodec||!audioCodec)throw Object.assign(Error(),{userMessage:'当前播放器缺少视频或音频编码器'});
     const mp4=videoCodec==='avc',ext=mp4?'mp4':'webm';
-    const surface=document.createElement('canvas'),renderer=createRenderer(surface);
+    const surface=newSurface(),renderer=createRenderer(surface);
     renderer.resize(width,height);
-    const movie=plan(lines,title,artist,audio.duration);
-    const target=new media.BufferTarget();
-    const output=new media.Output({target,format:mp4?new media.Mp4OutputFormat():new media.WebMOutputFormat()});
+    const movie=plan(lines,title,artist,seconds);
+    const sink=movieSink(media),target=sink.target;
+    const output=new media.Output({target,format:mp4?new media.Mp4OutputFormat({fastStart:false}):new media.WebMOutputFormat()});
     const video=new media.CanvasSource(surface,{codec:videoCodec,bitrate});
-    const sound=new media.AudioBufferSource({codec:audioCodec,bitrate:192000});
+    const sound=new media.AudioSampleSource({codec:audioCodec,bitrate:192000});
     output.addVideoTrack(video,{frameRate:fps});
     output.addAudioTrack(sound);
-    const pcm=Array.from({length:numberOfChannels},(_,i)=>audio.getChannelData(i));
-    const bins=new Uint8Array(1024),frames=Math.ceil(audio.duration*fps);
+    const bins=new Uint8Array(1024),frames=Math.ceil(seconds*fps);
     try{
       await output.start();
+      const began=performance.now();
+      let last=began-300,yielded=began;
       for(let i=0;i<frames;i++){
         signal.throwIfAborted();
         const raw=i/fps,start=Math.round(raw*sampleRate);
         if(i%fps===0){
-          const length=Math.min(sampleRate,audio.length-start);
-          const chunk=new AudioBuffer({numberOfChannels,sampleRate,length});
-          pcm.forEach((channel,c)=>chunk.copyToChannel(channel.subarray(start,start+length),c));
-          await sound.add(chunk);
+          const length=Math.min(sampleRate,pcm[0].length-start);
+          const data=new Float32Array(numberOfChannels*length);
+          pcm.forEach((channel,c)=>data.set(channel.subarray(start,start+length),c*length));
+          const chunk=new media.AudioSample({data,numberOfChannels,sampleRate,format:'f32-planar',timestamp:raw});
+          try{await sound.add(chunk);}finally{chunk.close();}
         }
-        for(let k=0;k<bins.length;k++)bins[k]=clamp(128+128*(pcm[0][start+k]||0),0,255);
+        fillWave(bins,pcm,start);
         renderer.draw(movie,lyricTime(raw,offset),bins,raw,beats,sampleRate);
-        await video.add(raw,Math.min(1/fps,audio.duration-raw));
-        if(i%6===0){
-          status.textContent=title+' · '+floor(100*i/frames)+'% · '+ext.toUpperCase();
+        await video.add(raw,Math.min(1/fps,seconds-raw));
+        const now=performance.now();
+        if(now-last>=250){
+          const remaining=now-began<1200?0:Math.ceil((frames-i-1)*(now-began)/(i+1)/1000);
+          progress({percent:floor(100*i/frames),remaining,ext});
+          last=now;
+        }
+        if(!workerMode&&now-yielded>24){
           await new Promise(resolve=>setTimeout(resolve,0));
+          yielded=performance.now();
         }
       }
+      signal.throwIfAborted();
       video.close();sound.close();
-      status.textContent='正在合并音画…';
+      progress({percent:100,ext});
       await output.finalize();
-      return {ext,blob:new Blob([target.buffer],{type:'video/'+ext})};
+      return {ext,blob:sink.file(ext)};
     }finally{
       if(output.state==='started')await output.cancel();
       surface.width=surface.height=1;

@@ -251,6 +251,9 @@
    audio.currentTime=samples[7];await tick();
    check(!stage.hidden&&stage.toDataURL()===nearFrame,'spatial projection restored on seek');
    const button=el('flowlyrics-export').querySelector('button');
+   const quality=el('flowlyrics-export').querySelector('select');
+   const meter=el('flowlyrics-export').querySelector('progress');
+   check(quality.options.length===4&&quality.selectedIndex===1,'web defaults to 1080p without native module');
    const status=el('flowlyrics-export').querySelector('[role=status]');
    button.click();button.click();await wait(250);
    check(status.textContent.includes('已取消'),'cancel export');
@@ -265,9 +268,11 @@
    },true));
    const timeBefore=audio.currentTime;
    button.click();
+   check(quality.disabled&&!meter.hidden,'render progress visible and profile locked');
    const blob=await Promise.race([capture,wait(65000).then(()=>{throw Error(status.textContent)})]);
    URL.revokeObjectURL(songNow.localUrl);songNow.localUrl=originalUrl;
    check(blob.size>20000&&audio.paused&&timeBefore===audio.currentTime,'offline export with unchanged playback');
+   check(!quality.disabled&&meter.hidden,'export controls reset');
    report.movie=await new Promise(resolve=>{
      const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.readAsDataURL(blob);
    });
