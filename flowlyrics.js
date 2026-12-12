@@ -86,7 +86,11 @@
       const end=line.words.reduce((t,w)=>Math.max(t,w.t+(Number(w.d)||0)),line.t+line.lineDuration);
       const release=end>line.t?Math.max(line.t+3,end+1.6)
         :line.t+clamp(4.8+chars(line.text).length*.095,5.6,8);
-      if(next-release>=5)cues.push(record(release));
+      if(next-release>=5){
+        const gap=record(release);
+        gap.duet=!!linesByTime[i+1];
+        cues.push(gap);
+      }
     }
     const count=cues.length;
     let direction=1,baseline=0;
@@ -104,7 +108,8 @@
         v.run=Math.max(...[v.main,v.sub].map(row=>row.glyphs.reduce((n,g)=>Math.max(n,Math.abs(g.x)+g.font*g.w/2),0)))+4;
       }
       v.height=v.main.height+(v.translation ? v.sub.height+v.gap : 0);
-      if(v.cover){
+      if(v.duet)v.height=0;
+      else if(v.cover){
         v.discSpace=v.solo&&v.height<69?108:72;
         v.height+=v.discSpace;
         v.progressTime=v.solo?duration:span;
@@ -191,7 +196,7 @@
         pt(bar[2]+x-stops[slot][0],bar[3]+y-stops[slot][1])]:null;
       v.plane={...pt(x,y),size:v.fit*unit,slot,unit,ends};
     });
-    return {cues,position,duration,frames};
+    return {cues,position,duration,frames,duets:cues.filter(v=>v.duet)};
   }
   function scenes(u){
     const phase=((u%12)+12)%12;
@@ -322,6 +327,71 @@
     for(const n of bins)sum+=(n-128)**2;
     return Math.tanh(Math.sqrt(sum/bins.length)/44);
   }
+  // Instrumental tracks keep a short title card before the tips take over.
+  function duetAt(score,t){
+    const solo=score.cues[0];
+    if(solo.solo&&t>2.7)return {cue:solo,age:t-3.5,mix:smooth((t-2.7)/1.6)};
+    const cue=score.duets.find(v=>t>v.t-.85&&t<v.t+v.span);
+    if(!cue)return null;
+    const age=t-cue.t,left=cue.span-age;
+    return {cue,age,mix:smooth((age+.85)/1.43)*smooth(left/1.62)};
+  }
+  function beatIndex(beats,time){
+    const at=i=>typeof beats[i]==='number'?beats[i]:beats[i]?.time;
+    let lo=0,hi=beats?.length||0;
+    while(lo<hi){
+      const mid=(lo+hi)>>1;
+      if(at(mid)<=time)lo=mid+1;else hi=mid;
+    }
+    return lo;
+  }
+  const beatTime=b=>typeof b==='number'?b:b?.time;
+  function pulseAt(beats,time,back=0){
+    const lo=beatIndex(beats,time);
+    if(lo<=back)return Infinity;
+    const age=time-beatTime(beats[lo-1-back]);
+    return age>=0&&age<1.15?age:Infinity;
+  }
+  function timbre(bins){
+    if(!bins?.length)return [0,0];
+    let low=0,bass=0,detail=0;
+    for(const sample of bins){
+      const v=sample-128;
+      low+=.047*(v-low);
+      bass+=low*low;detail+=(v-low)**2;
+    }
+    return [Math.tanh(Math.sqrt(bass/bins.length)/33),Math.tanh(Math.sqrt(detail/bins.length)/37)];
+  }
+  // World-space tip trajectory. Only the newest sample hears the live signal.
+  function strand(t,grey,level,beats,origin){
+    const a=t-(grey?.27:0),side=grey?-1:1;
+    const clock=origin+a;
+    let phase=2.72*a+.72*sin(.83*a)+.38*side;
+    if(beats?.length>1){
+      const i=clamp(beatIndex(beats,clock)-1,0,beats.length-2);
+      const start=beatTime(beats[i]),span=beatTime(beats[i+1])-start;
+      if(span>0){
+        const count=i+(clock-start)/span;
+        phase=Math.PI*.5*count+.28*side+.32*sin(count*Math.PI/4);
+      }
+    }
+    let kick=0;
+    for(let j=0;j<3;j++){
+      const d=pulseAt(beats,clock,j);
+      if(d<.52)kick+=sin(Math.PI*d/.52)**2;
+    }
+    const swing=sin(phase);
+    const reach=57+25*level+7*kick;
+    return {
+      x:128*t+62*sin(1.1*a)+side*37*cos(1.75*a)+29*cos(phase)+8*kick,
+      y:reach*swing+17*sin(.89*a)+side*10+9*sin(phase*2+.65)+7*kick
+    };
+  }
+  function duetView(t,w){
+    // Gentle camera lag. The leading portion of both strokes stays in shot.
+    const k=Math.min(1,w/430);
+    return {x:128*t+21*sin(1.1*t-.52),y:10*sin(.89*t-.46),k};
+  }
   // Follow sung phrases, including any lead-in before the final five.
   const order=[1,0,2,3]; // left, top, right, bottom
   const slotFor=(j,count)=>j===count-1?4:order[j%4];
@@ -396,7 +466,7 @@
   }
   const lyricTime=(raw,offset=0)=>Math.max(0,raw+offset-.1);
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={duetAt,pulseAt,timbre,strand,duetView,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   if(document.getElementById('flowlyrics-stage'))return;
@@ -507,6 +577,50 @@
         }
       }
       ctx.strokeStyle=ink;
+    }
+    let trace;
+    function drawDuet(part,raw,bins,beats,opacity){
+      const {cue,age}=part,w=width/scale;
+      const camera=duetView(age,w),origin=raw-age;
+      const hz=60,frame=age*hz,end=floor(frame);
+      const first=end-Math.ceil((w*.66/camera.k+210)/128*hz);
+      const levels=timbre(bins);
+      // A short rolling history replaces the off-screen tail. Seek rebuilds
+      // the visible portion from song time, without drawing a jump chord.
+      if(!trace||trace.cue!==cue||Math.abs(trace.origin-origin)>.001||
+          frame<trace.frame||frame-trace.frame>hz*.25||first<trace.first){
+        trace={cue,origin,first,frame,paths:[[],[]],drive:[0,0],lift:[0,0]};
+      }
+      ctx.save();
+      ctx.translate(w*.12,-camera.y);
+      ctx.scale(camera.k,1);
+      ctx.translate(-camera.x,0);
+      for(const grey of [true,false]){
+        const j=+grey,points=trace.paths[j];
+        points.splice(0,first-trace.first);
+        for(let i=first+points.length;i<=end;i++){
+          const target=i<end-14?0:levels[j];
+          trace.drive[j]+=(target-trace.drive[j])*.18;
+          trace.lift[j]+=(trace.drive[j]-trace.lift[j])*.21;
+          points.push(strand(i/hz,grey,trace.lift[j],beats,trace.origin));
+        }
+        const tip=strand(age,grey,trace.lift[j],beats,trace.origin);
+        const path=points.concat(tip);
+        const color=grey?'#747883':'#182129';
+        const weight=grey?1.06:1.38;
+        ctx.strokeStyle=color;
+        stroke(path,opacity*(grey?.69:.94),weight);
+        // Ink pools gently at the moving nib. No detached dot or marker.
+        const radius=grey?24:31;
+        const brush=ctx.createRadialGradient(tip.x,tip.y,0,tip.x,tip.y,radius);
+        brush.addColorStop(0,color);brush.addColorStop(.35,color+'a8');brush.addColorStop(1,color+'00');
+        ctx.strokeStyle=brush;
+        stroke(path.slice(-28),opacity,weight*2.3);
+        ctx.fillStyle=color;ctx.globalAlpha=opacity;
+        ctx.beginPath();ctx.arc(tip.x,tip.y,weight*(1.65+.6*trace.lift[j]),0,2*pi);ctx.fill();
+      }
+      ctx.restore();
+      trace.first=first;trace.frame=frame;
     }
     function drawRecord(v,age,alpha,level){
       // A time-driven miniature record works with local music, without artwork requests.
@@ -795,14 +909,18 @@
       ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineCap=ctx.lineJoin='round';
       ctx.textAlign='center';ctx.textBaseline='middle';
 
-      const flow=1-(shot?.opacity||0);
+      const duet=duetAt(score,t);
+      const open=1-(shot?.opacity||0);
+      const flow=open*(1-(duet?.mix||0));
+      if(duet)drawDuet(duet,rawTime,bins,beats,open*duet.mix);
+      else trace=null;
       if(flow>0){
         ctx.save();
         drawTrail(score.cues,cam,flow);
         const i=floor(cam.u),level=energy(bins);
         for(let j=Math.max(0,i-3);j<=Math.min(score.cues.length-1,i+2);j++){
           const cue=score.cues[j];
-          if(!cue.framed)drawCue(cue,j,cam,t,level,flow);
+          if(!cue.framed&&!cue.duet)drawCue(cue,j,cam,t,level,flow);
         }
         ctx.restore();
       }

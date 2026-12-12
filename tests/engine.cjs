@@ -19,6 +19,32 @@ assert.equal(energy(null),0);
 assert.equal(energy([128,128]),0);
 assert.ok(energy([98,158])>energy([118,138]));
 const gap=plan([{t:6,text:'Stay',words:[{t:6,d:11,c0:0,c1:4}]},{t:27,text:'Here'}],'Song','Artist',48);
+const {duetAt,pulseAt,timbre,strand,duetView}=require('../flowlyrics.js');
+assert.deepEqual(gap.duets,[gap.cues[2]]);
+for(const t of [1,16.9,27,41])assert.equal(duetAt(gap,t),null);
+assert.equal(duetAt(gap,22).mix,1);
+assert.ok(duetAt(gap,26).mix<1);
+assert.equal(duetAt(solo,2),null);
+assert.equal(duetAt(solo,50).mix,1);
+assert.equal(pulseAt(undefined,12),Infinity);
+assert.equal(pulseAt([1,1.5,2],2.25,1),.75);
+assert.equal(pulseAt([{time:1}],1.25),.25);
+const sine=f=>Array.from({length:1024},(_,i)=>128+80*Math.sin(f*i));
+const low=timbre(sine(.01)),high=timbre(sine(.7));
+assert.ok(low[0]>high[0]&&low[1]<high[1]);
+for(const grey of [true,false]){
+  for(let t=0;t<30;t+=.05){
+    const beats=Array.from({length:80},(_,i)=>i*.42);
+    const p=strand(t,grey,1,beats,0);
+    for(const width of [310,496,820]){
+      const cam=duetView(t,width);
+      const x=width*.12+(p.x-cam.x)*cam.k;
+      assert.ok(Math.abs(p.y-cam.y)<142&&Math.abs(x)<width*.46,'both tips stay in view');
+      const tail=strand(t-(width*.66/cam.k+210)/128,grey,1,beats,0);
+      assert.ok(width*.12+(tail.x-cam.x)*cam.k< -width*.5,'tail offscreen');
+    }
+  }
+}
 assert.deepEqual(gap.cues.map(v=>v.text),['Song','Stay','Song','Here','Song']);
 assert.ok(gap.cues[1].depart>17,'hold the last syllable until it ends');
 assert.ok(gap.cues[2].depart<27,'leave before the next vocal');

@@ -190,6 +190,15 @@
    window.lyricsLines=[{t:0,text:'A'},{t:15,text:'Back'}];
    audio.currentTime=10;await tick();
    const interlude=stage.toDataURL();
+   audio.currentTime=11;await tick();
+   check(stage.toDataURL()!==interlude,'two strands move even without beat data');
+   window.currentBeatMap={beats:[9.5,10,10.5,11]};
+   audio.currentTime=10.24;await tick();
+   const pulse=stage.toDataURL();
+   window.currentBeatMap=null;
+   audio.currentTime=11;await tick();
+   audio.currentTime=10.24;await tick();
+   check(stage.toDataURL()!==pulse,'tips respond to beats during the interlude');
    audio.currentTime=16.5;await tick();
    check(!stage.hidden&&stage.toDataURL()!==interlude,'return from long instrumental break');
    audio.currentTime=10;await tick();
