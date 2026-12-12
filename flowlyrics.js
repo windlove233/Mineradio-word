@@ -336,21 +336,22 @@
     const age=t-cue.t,left=cue.span-age;
     return {cue,age,mix:smooth((age+.85)/1.43)*smooth(left/1.62)};
   }
-  function beatIndex(beats,time){
+  // Interpolate the beat clock with matching velocities on each side of a beat.
+  function danceBeat(beats,time){
+    if(!(beats?.length>1))return time/.6;
     const at=i=>typeof beats[i]==='number'?beats[i]:beats[i]?.time;
-    let lo=0,hi=beats?.length||0;
-    while(lo<hi){
+    let lo=0,hi=beats.length-1;
+    while(hi-lo>1){
       const mid=(lo+hi)>>1;
-      if(at(mid)<=time)lo=mid+1;else hi=mid;
+      if(at(mid)<=time)lo=mid;else hi=mid;
     }
-    return lo;
-  }
-  const beatTime=b=>typeof b==='number'?b:b?.time;
-  function pulseAt(beats,time,back=0){
-    const lo=beatIndex(beats,time);
-    if(lo<=back)return Infinity;
-    const age=time-beatTime(beats[lo-1-back]);
-    return age>=0&&age<1.15?age:Infinity;
+    const span=at(hi)-at(lo);
+    if(!(span>0))return time/.6;
+    const p=(time-at(lo))/span;
+    if(p<=0||p>=1)return lo+p;
+    const m=lo?2*span/(at(hi)-at(lo-1)):1;
+    const n=hi<beats.length-1?2*span/(at(hi+1)-at(lo)):1;
+    return lo+smooth(p)+p*(1-p)*((1-p)*m-p*n);
   }
   function timbre(bins){
     if(!bins?.length)return [0,0];
@@ -362,35 +363,38 @@
     }
     return [Math.tanh(Math.sqrt(bass/bins.length)/33),Math.tanh(Math.sqrt(detail/bins.length)/37)];
   }
-  // World-space tip trajectory. Only the newest sample hears the live signal.
-  function strand(t,grey,level,beats,origin){
-    const a=t-(grey?.27:0),side=grey?-1:1;
-    const clock=origin+a;
-    let phase=2.72*a+.72*sin(.83*a)+.38*side;
-    if(beats?.length>1){
-      const i=clamp(beatIndex(beats,clock)-1,0,beats.length-2);
-      const start=beatTime(beats[i]),span=beatTime(beats[i+1])-start;
-      if(span>0){
-        const count=i+(clock-start)/span;
-        phase=Math.PI*.5*count+.28*side+.32*sin(count*Math.PI/4);
-      }
+  // A 16-beat phrase in world space. Each knot stores beat, x, y and
+  // velocity per beat. Both ends of the circular passage share a tangent.
+  const choreography=[false,true].map(grey=>{
+    const r=grey?36:54,side=grey?-1:1,center=grey?2:-4;
+    const tangent=r*Math.PI/2,y=center+side*r;
+    return [
+      [0,0,-42*side,62,0],
+      [2,126,14*side,66,49*side],
+      [3.5,228,63*side,66,0],
+      [5,336,y,tangent,0],
+      [9,336,y,tangent,0],
+      [10.8,466,-64*side,59,0],
+      [12,535,-12*side,66,85*side],
+      [13,603,49*side,58,0],
+      [14.45,680,0,54,-61*side],
+      [16,768,-42*side,62,0]
+    ];
+  });
+  function strand(beat,grey){
+    const time=beat-(grey?.38:0),cycle=floor(time/16),b=time-cycle*16;
+    const knots=choreography[+grey],base=768*cycle;
+    if(b>=5&&b<=9){
+      const theta=(b-5)*Math.PI/2,r=grey?36:54;
+      return {x:base+336+r*sin(theta),y:grey?2-r*cos(theta):-4+r*cos(theta)};
     }
-    let kick=0;
-    for(let j=0;j<3;j++){
-      const d=pulseAt(beats,clock,j);
-      if(d<.52)kick+=sin(Math.PI*d/.52)**2;
-    }
-    const swing=sin(phase);
-    const reach=57+25*level+7*kick;
-    return {
-      x:128*t+62*sin(1.1*a)+side*37*cos(1.75*a)+29*cos(phase)+8*kick,
-      y:reach*swing+17*sin(.89*a)+side*10+9*sin(phase*2+.65)+7*kick
-    };
+    const i=knots.findIndex(k=>k[0]>b);
+    const a=knots[i-1],z=knots[i],d=z[0]-a[0],p=(b-a[0])/d;
+    const axis=k=>mix(a[k],z[k],smooth(p))+d*p*(1-p)*((1-p)*a[k+2]-p*z[k+2]);
+    return {x:base+axis(1),y:axis(2)};
   }
-  function duetView(t,w){
-    // Gentle camera lag. The leading portion of both strokes stays in shot.
-    const k=Math.min(1,w/430);
-    return {x:128*t+21*sin(1.1*t-.52),y:10*sin(.89*t-.46),k};
+  function duetView(beat,w){
+    return {x:48*beat,y:0,k:Math.min(1,w/430)};
   }
   // Follow sung phrases, including any lead-in before the final five.
   const order=[1,0,2,3]; // left, top, right, bottom
@@ -466,7 +470,7 @@
   }
   const lyricTime=(raw,offset=0)=>Math.max(0,raw+offset-.1);
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={duetAt,pulseAt,timbre,strand,duetView,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={duetAt,danceBeat,timbre,strand,duetView,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   if(document.getElementById('flowlyrics-stage'))return;
@@ -580,32 +584,26 @@
     }
     let trace;
     function drawDuet(part,raw,bins,beats,opacity){
-      const {cue,age}=part,w=width/scale;
-      const camera=duetView(age,w),origin=raw-age;
-      const hz=60,frame=age*hz,end=floor(frame);
-      const first=end-Math.ceil((w*.66/camera.k+210)/128*hz);
-      const levels=timbre(bins);
-      // A short rolling history replaces the off-screen tail. Seek rebuilds
-      // the visible portion from song time, without drawing a jump chord.
-      if(!trace||trace.cue!==cue||Math.abs(trace.origin-origin)>.001||
-          frame<trace.frame||frame-trace.frame>hz*.25||first<trace.first){
-        trace={cue,origin,first,frame,paths:[[],[]],drive:[0,0],lift:[0,0]};
+      const w=width/scale,beat=danceBeat(beats,raw),camera=duetView(beat,w);
+      const levels=timbre(bins),dt=raw-trace?.raw;
+      if(!trace||trace.cue!==part.cue||!(dt>0&&dt<.25)||!bins){
+        trace={cue:part.cue,lift:levels.slice()};
+      }else{
+        for(let j=0;j<2;j++)trace.lift[j]=mix(trace.lift[j],levels[j],1-Math.exp(-dt*8));
       }
+      trace.raw=raw;
+      // Sample at fixed beat intervals, so neither old ink nor the tail
+      // moves relative to the world when the tempo or audio level changes.
+      const grid=48,first=floor((beat-(w*.64/camera.k+180)/48)*grid);
       ctx.save();
-      ctx.translate(w*.12,-camera.y);
-      ctx.scale(camera.k,1);
+      ctx.translate(w*.12,0);
+      ctx.scale(camera.k,camera.k);
       ctx.translate(-camera.x,0);
       for(const grey of [true,false]){
-        const j=+grey,points=trace.paths[j];
-        points.splice(0,first-trace.first);
-        for(let i=first+points.length;i<=end;i++){
-          const target=i<end-14?0:levels[j];
-          trace.drive[j]+=(target-trace.drive[j])*.18;
-          trace.lift[j]+=(trace.drive[j]-trace.lift[j])*.21;
-          points.push(strand(i/hz,grey,trace.lift[j],beats,trace.origin));
-        }
-        const tip=strand(age,grey,trace.lift[j],beats,trace.origin);
-        const path=points.concat(tip);
+        const j=+grey,path=[];
+        for(let i=first;i<beat*grid;i++)path.push(strand(i/grid,grey));
+        const tip=strand(beat,grey);
+        path.push(tip);
         const color=grey?'#747883':'#182129';
         const weight=grey?1.06:1.38;
         ctx.strokeStyle=color;
