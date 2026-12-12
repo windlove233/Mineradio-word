@@ -331,10 +331,22 @@
   function scopeAt(score,t){
     const solo=score.cues[0];
     if(solo.solo)return {cue:solo,mix:1};
-    const cue=score.scopes.find(v=>t>v.t-.85&&t<v.t+v.span);
+    const cue=score.scopes.find(v=>t>v.t-1.36&&t<v.t+v.span);
     if(!cue)return null;
     const age=t-cue.t,left=cue.span-age;
-    return {cue,age,mix:smooth((age+.85)/1.43)*smooth(left/1.62)};
+    // Clear the lens before the travelling shot. Reverse the stages on exit.
+    const entering=age<cue.span/2;
+    const time=entering?age+1.36:left;
+    const ready=smooth(time/.48);
+    const travel=smooth((time-.48)/1.53);
+    return {cue,age,ready,travel,entering,mix:travel};
+  }
+  function scopeCamera(cam,part,w){
+    if(!part?.travel)return cam;
+    const p=part.travel;
+    const direction=part.cue.dir*(part.entering?1:-1);
+    return {...cam,x:cam.x+direction*p*Math.min(w*.18,96),
+      y:cam.y+16*p,z:cam.z+42*p};
   }
   function bottomWave(bins,h){
     const wave=[];
@@ -354,7 +366,7 @@
   }
   // Sample the two projected pen paths and the same mini waveform used by
   // the lyric view. Keep the densest samples near the camera, not the tail.
-  function sourceTrace(b,cues,cam,w,h,bins,direction){
+  function sourceTrace(b,cues,cam,w,h,bins,direction,ready=0){
     if(b===0){
       const wave=bottomWave(bins,h);
       return Array.from({length:481},(_,j)=>{
@@ -370,6 +382,25 @@
       const p=project(cam,trail(cues,u,grey));
       p.alpha=smooth((u-rear)/1.16);
       points.push(p);
+    }
+    // Continue only the leading segment beyond the crop. The existing stroke
+    // keeps its projection, including when a lyric sits on a returning row.
+    if(ready){
+      const end=points[480],before=points[476];
+      const length=Math.max(0,w*.5+78-direction*end.x)*ready;
+      if(length>0){
+        const slope=clamp((end.y-before.y)/Math.max(1,Math.abs(end.x-before.x)),-.8,.8);
+        const extra=Math.ceil(length/3);
+        for(let j=1;j<=extra;j++){
+          const d=length*j/extra;
+          points.push({x:end.x+direction*d,y:end.y+46*slope*(1-Math.exp(-d/46)),alpha:1});
+        }
+        const front=points.splice(240);
+        for(let j=0;j<=240;j++){
+          const k=j*(front.length-1)/240,i=Math.min(floor(k),front.length-2);
+          points.push({x:mix(front[i].x,front[i+1].x,k-i),y:mix(front[i].y,front[i+1].y,k-i),alpha:1});
+        }
+      }
     }
     let distance=0;
     for(let i=480;i>=0&&distance<24;i--){
@@ -514,7 +545,7 @@
   }
   const lyricTime=(raw,offset=0)=>Math.max(0,raw+offset-.1);
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   if(document.getElementById('flowlyrics-stage'))return;
@@ -626,17 +657,16 @@
       }
       ctx.strokeStyle=ink;
     }
-    let trace,filmGrain;
-    function film(t,alpha){
+    let trace,filmGrain,gate;
+    function film(t,alpha,direction=1){
       ctx.save();
       ctx.setTransform(1,0,0,1,0,0);
-      const x=width*.47,y=height*.52;
-      const shade=ctx.createRadialGradient(x,y,0,x,y,Math.hypot(width,height)*.56);
-      shade.addColorStop(0,'#31332c');shade.addColorStop(.52,'#1c211e');shade.addColorStop(1,'#090909');
-      ctx.globalAlpha=alpha;ctx.fillStyle=shade;ctx.fillRect(0,0,width,height);
-      const light=ctx.createRadialGradient(0,height*.64,0,0,height*.64,width*.66);
-      light.addColorStop(0,'#bb532c');light.addColorStop(1,'#ab492200');
-      ctx.fillStyle=light;ctx.globalAlpha=alpha*.15;ctx.fillRect(0,0,width,height);
+      // Light passes through aged yellow stock while the camera travels.
+      // The image gate stays locked to the screen after the move.
+      const center=width*(.5+direction*(1-alpha)*.31);
+      const wash=ctx.createRadialGradient(center,height*.45,0,center,height*.45,Math.hypot(width,height)*.66);
+      wash.addColorStop(0,'#fff4c8');wash.addColorStop(.58,'#f4e2a7');wash.addColorStop(1,'#c6a36a');
+      ctx.globalAlpha=alpha;ctx.fillStyle=wash;ctx.fillRect(0,0,width,height);
       if(!filmGrain){
         const tile=document.createElement('canvas');tile.width=tile.height=256;
         const c=tile.getContext('2d'),pixels=c.createImageData(256,256);
@@ -648,27 +678,80 @@
         }
         c.putImageData(pixels,0,0);filmGrain=ctx.createPattern(tile,'repeat');
       }
-      const frame=floor(t*24),dx=frame*73%256,dy=frame*137%256;
-      // Coarse moving emulsion over a fine grain layer at 24 film frames/s.
+      const frame=floor(t*25),dx=frame*73%256,dy=frame*137%256;
+      // Coarse moving emulsion over a fine grain layer at 25 film frames/s.
       ctx.fillStyle=filmGrain;
-      for(const [size,amount] of [[1,.056],[Math.max(2,scale*1.1),.145]]){
+      for(const [size,amount] of [[1,.043],[Math.max(2,scale),.103]]){
         ctx.save();ctx.scale(size,size);ctx.translate(-dx,-dy);
         ctx.globalAlpha=amount*alpha;
         ctx.fillRect(dx,dy,width/size+1,height/size+1);
         ctx.restore();
       }
-      // Dust and short hairline scratches are fixed to individual film frames.
-      const rand=i=>{const k=sin((frame*137+i)*78.233)*43758.5453;return k-floor(k);};
-      ctx.fillStyle='#f6dab0';
-      for(let i=0;i<9;i++){
-        ctx.globalAlpha=alpha*(.08+.28*rand(i+18));
-        ctx.beginPath();ctx.arc(rand(i)*width,rand(i+9)*height,scale*(.15+.6*rand(i+27)),0,2*pi);ctx.fill();
+      // Dust clumps last two exposures. Longer curved hairs persist briefly.
+      const noise=(seed,i)=>{const k=sin((seed*137+i)*78.233)*43758.5453;return k-floor(k);};
+      const rand=i=>noise(floor(frame/2),i);
+      const density=smooth(alpha);
+      // Fine parallel abrasions drift by a fraction of a pixel. A few deeper
+      // cuts persist for several exposures with occasional breaks in the emulsion.
+      ctx.lineCap='round';ctx.strokeStyle='#21160c';
+      for(let i=0;i<15;i++){
+        const deep=i<4;
+        const reel=floor((frame+11*i)/(deep?19:64));
+        const anchor=noise(reel,501+i);
+        const x=(deep?(.07+anchor*.86):(.13+anchor*.27))*width
+          +scale*(.26*sin(t*3+i)+.14*rand(240+i));
+        const drift=scale*(noise(reel,601+i)-.5)*2;
+        ctx.lineWidth=scale*(deep?.33+.28*noise(reel,710+i):.21);
+        ctx.globalAlpha=density*(deep?.23+.21*rand(301+i):.065+.06*rand(301+i));
+        ctx.beginPath();
+        for(let j=0;j<=48;j++){
+          const u=j/48;
+          const px=x+drift*u+scale*.12*sin(u*9+i);
+          if(j===0||noise(frame+i,820+j)<.055)ctx.moveTo(px,height*u);
+          else ctx.lineTo(px,height*u);
+        }
+        ctx.stroke();
       }
-      if(rand(40)>.89){
-        ctx.globalAlpha=.13*alpha;
-        ctx.fillRect(width*rand(41),height*rand(42),Math.max(1,.26*scale),height*.31);
+      for(let i=0;i<32;i++){
+        const a=rand(i)*width,b=rand(i+32)*height,r=scale*(.14+.63*rand(i+64)**3);
+        ctx.fillStyle=rand(i+96)<.93?'#130e09':'#fffbea';
+        ctx.globalAlpha=density*(.24+.52*rand(i+128));
+        ctx.beginPath();ctx.ellipse(a,b,r*1.45,r,rand(i+160)*pi,0,2*pi);ctx.fill();
+        if(i%7===0)for(let j=1;j<5;j++){
+          ctx.beginPath();ctx.arc(a+j*r,b+rand(i*4+j)*4*r,r*.65,0,2*pi);ctx.fill();
+        }
+      }
+      const hair=i=>noise(floor(frame/5),i+350);
+      if(hair(0)<.58){
+        const a=width*hair(1)+frame%5*scale*.3,b=height*hair(2);
+        const dx=(hair(3)-.5)*width*.43,dy=(hair(4)-.5)*height*.62;
+        ctx.strokeStyle=hair(5)<.92?'#180f09':'#ffdeb1';
+        ctx.lineWidth=scale*.32;ctx.globalAlpha=.31*density;
+        ctx.beginPath();ctx.moveTo(a,b);
+        ctx.bezierCurveTo(a+dx*.52,b+dy*.04,a+dx*.62,b+dy*1.18,a+dx,b+dy);
+        ctx.stroke();
+      }
+      if(rand(203)>.78){
+        ctx.globalAlpha=.19*density;ctx.fillStyle='#ffedc4';
+        ctx.fillRect(width*rand(204),height*(rand(205)-.35),Math.max(1,.24*scale),height*.73);
       }
       ctx.restore();
+    }
+    function filmGate(alpha){
+      if(!gate){
+        gate=document.createElement('canvas');gate.width=560;gate.height=320;
+        const painter=gate.getContext('2d'),image=painter.createImageData(560,320);
+        for(let y=0;y<320;y++)for(let x=0;x<560;x++){
+          const u=Math.abs((x+.5)/280-1),v=Math.abs((y+.5)/160-1);
+          const radius=(u**6+v**6)**(1/6);
+          const i=(y*560+x)*4;
+          image.data[i]=13;image.data[i+1]=10;image.data[i+2]=6;
+          image.data[i+3]=255*clamp(.39*radius**3+.62*radius**11);
+        }
+        painter.putImageData(image,0,0);
+      }
+      ctx.save();ctx.setTransform(1,0,0,1,0,0);
+      ctx.globalAlpha=alpha;ctx.drawImage(gate,0,0,width,height);ctx.restore();
     }
     function drawScope(part,t,bins,beats,open,rate,score,cam){
       const beat=danceBeat(beats,t),dt=t-trace?.time;
@@ -686,11 +769,11 @@
       const pulse=(.5+.5*cos(2*pi*beat))**3;
       const swell=1+.13*pulse+.28*bass.level;
       const f=part.mix;
-      const colors=[[255,172,115],[255,240,198],[146,199,194]];
+      const colors=[[149,65,22],[33,28,24],[26,93,93]];
       const inkColors=[[30,48,54],[32,33,37],[121,124,128]];
       ctx.save();
       for(const b of [2,0,1]){
-        const source=f<1?sourceTrace(b,score.cues,cam,w,h,bins,part.cue.dir):null;
+        const source=f<1?sourceTrace(b,score.cues,cam,w,h,bins,part.cue.dir,part.ready):null;
         const {level,out}=trace.bands[b],points=[];
         for(let j=0;j<out.length;j++){
           const u=j/(out.length-1);
@@ -702,18 +785,18 @@
           const y=shared+spread*(1-b)-own+sin(4*pi*u-b*1.7-beat*pi/2)*(6+level*5);
           points.push(scopePoint(source?.[j],f,w,h,u,112*Math.tanh(y*swell/112)));
         }
-        const opacity=open*mix([.86,.8,.6][b],.58+.33*level+.08*pulse,f);
+        const opacity=open*mix([.86,.8,.6][b],.79+.15*level+.06*pulse,f);
         const weight=mix([.79,.84,.64][b],[1.07,.89,.66][b],f);
-        const rgb=colors[b].map((v,i)=>Math.round(mix(inkColors[b][i],v,smooth((f-.29)/.35))));
+        const rgb=colors[b].map((v,i)=>Math.round(mix(inkColors[b][i],v,smooth((f-.44)/.32))));
         ctx.strokeStyle='rgb('+rgb.join(',')+')';
-        ctx.globalCompositeOperation='screen';
+        ctx.globalCompositeOperation='multiply';
         const glow=opacity*smooth((f-.72)/.28);
         stroke(points,glow*.042,9);
         stroke(points,glow*.11,3.2);
         ctx.globalCompositeOperation='source-over';
         if(!source)stroke(points,opacity,weight);
         else{
-          const outline=4*f*(1-f)*.31;
+          const outline=4*f*(1-f)*.15;
           const color=ctx.strokeStyle;
           // Keep the lyric pen taper until both endpoints have left the frame.
           let start=0;
@@ -1004,10 +1087,11 @@
         ctx.setTransform(scale,0,0,scale,width/2,height*.485);
         ctx.lineCap=ctx.lineJoin='round';
         drawScope(scope,rawTime,bins,beats,1,rate,score,null);
+        filmGate(1);
         fadeOut(score,rawTime);
         return;
       }
-      const cam=camera(score,t,width/scale,height/scale);
+      const cam=scopeCamera(camera(score,t,width/scale,height/scale),scope,width/scale);
       ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
       const {memory,blue}=cam.palette;
       const wash=ctx.createLinearGradient(0,0,0,height);
@@ -1032,7 +1116,7 @@
       const open=1-(shot?.opacity||0);
       const flow=open*(1-(scope?.mix||0));
       if(scope){
-        film(rawTime,scope.mix);
+        film(rawTime,scope.mix,scope.cue.dir*(scope.entering?1:-1));
         drawScope(scope,rawTime,bins,beats,open,rate,score,cam);
       }
       else trace=null;
@@ -1055,7 +1139,8 @@
         ctx.strokeStyle=taper;
         stroke(wave,.86*flow,.79);
       }
-      if(!scope)transition(shot,cam);
+      if(scope)filmGate(scope.mix);
+      else transition(shot,cam);
       fadeOut(score,rawTime);
     }
     function fadeOut(score,rawTime){

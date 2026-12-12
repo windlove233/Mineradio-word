@@ -197,8 +197,10 @@
      return sum/(48*48);
    };
    const dark=corner();
-   check(dark<90,'dark film background during a break');
-   for(const [start,span,sign] of [[4.85,1.43,-1],[13.48,1.62,1]]){
+   const stock=stage.getContext('2d').getImageData(stage.width/2,stage.height*.32,24,24).data;
+   const channel=k=>stock.reduce((sum,v,i)=>sum+(i%4===k?v:0),0)/(24*24);
+   check(dark<90&&channel(0)>195&&channel(0)-channel(2)>30,'warm yellow stock and dark gate');
+   for(const [start,span,sign] of [[4.82,1.53,-1],[13.09,1.53,1]]){
      const values=[];
      for(let i=0;i<=8;i++){
        audio.currentTime=start+span*i/8;await tick();

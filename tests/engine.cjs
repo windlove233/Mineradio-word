@@ -20,7 +20,33 @@ assert.equal(energy([128,128]),0);
 assert.ok(energy([98,158])>energy([118,138]));
 const gap=plan([{t:6,text:'Stay',words:[{t:6,d:11,c0:0,c1:4}]},{t:27,text:'Here'}],'Song','Artist',48);
 const {scopeAt,danceBeat,scopeBands,scopeSweep}=require('../flowlyrics.js');
-const {bottomWave,sourceTrace,scopePoint}=require('../flowlyrics.js');
+const {bottomWave,sourceTrace,scopePoint,scopeCamera}=require('../flowlyrics.js');
+for(const w of [310,550,1102]){
+ for(const direction of [-1,1]){
+  for(const entering of [true,false]){
+   for(let i=1;i<121;i++){
+    const offset=i/60;
+    const t=entering?gap.scopes[0].t-1.36+offset:27-offset;
+    const part=scopeAt(gap,t);
+    const cam=camera(gap,t,w,310);
+    const view=scopeCamera(cam,part,w);
+    if(offset<.48){
+      assert.equal(part.mix,0);
+      assert.equal(cam,view);
+    }else{
+      assert.equal(part.ready,1);
+      assert.equal(view.roll,0);
+      for(const b of [1,2]){
+        const path=sourceTrace(b,gap.cues,view,w,310,null,direction,part.ready);
+        const front=path[direction>0?480:0];
+        assert.ok(front.x*direction>w/2+70,'pen leaves frame before stock changes');
+        assert.equal(front.alpha,0);
+      }
+    }
+   }
+  }
+ }
+}
 for(const w of [310,550,1102]){
  const bins=Uint8Array.from({length:1024},(_,i)=>128+48*Math.sin(i*.1));
  const wave=bottomWave(bins,310);
