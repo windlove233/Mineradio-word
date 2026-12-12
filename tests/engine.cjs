@@ -20,6 +20,33 @@ assert.equal(energy([128,128]),0);
 assert.ok(energy([98,158])>energy([118,138]));
 const gap=plan([{t:6,text:'Stay',words:[{t:6,d:11,c0:0,c1:4}]},{t:27,text:'Here'}],'Song','Artist',48);
 const {scopeAt,danceBeat,scopeBands,scopeSweep}=require('../flowlyrics.js');
+const {bottomWave,sourceTrace,scopePoint}=require('../flowlyrics.js');
+for(const w of [310,550,1102]){
+ const bins=Uint8Array.from({length:1024},(_,i)=>128+48*Math.sin(i*.1));
+ const wave=bottomWave(bins,310);
+ for(const t of [18.55,26.4]){
+  const view=camera(gap,t,w,310);
+  for(const b of [0,1,2]){
+   const src=sourceTrace(b,gap.cues,view,w,310,bins,1);
+   assert.equal(src.length,481);
+   if(!b)wave.forEach((p,i)=>assert.ok(Math.hypot(src[i*5].x-p.x,src[i*5].y-p.y)<1e-6));
+   else{
+    const p=project(view,trail(gap.cues,view.u,b===2));
+    assert.equal(src[240].x,p.x);
+    assert.equal(src[240].y,p.y);
+   }
+   for(const [i,p] of src.entries()){
+    const at=f=>scopePoint(p,f,w,310,i/480,35);
+    const start=at(0),middle=at(.5),end=at(1);
+    assert.equal(start.x,p.x);
+    assert.equal(start.y,p.y);
+    assert.ok(Math.abs(2*middle.x-start.x-end.x)<1e-6);
+    assert.ok(Math.abs(2*middle.y-start.y-end.y)<1e-6);
+    if(i===0||i===480)assert.ok(Math.abs(end.x)>w/2+30,'scope ends outside crop');
+   }
+  }
+ }
+}
 assert.deepEqual(gap.scopes,[gap.cues[2]]);
 for(const t of [1,16.9,27,41])assert.equal(scopeAt(gap,t),null);
 assert.equal(scopeAt(gap,22).mix,1);

@@ -190,6 +190,23 @@
    window.lyricsLines=[{t:0,text:'A'},{t:15,text:'Back'}];
    audio.currentTime=10;await tick();
    const interlude=stage.toDataURL();
+   const corner=()=>{
+     const data=stage.getContext('2d').getImageData(8,8,48,48).data;
+     let sum=0;
+     for(let i=0;i<data.length;i+=4)sum+=data[i];
+     return sum/(48*48);
+   };
+   const dark=corner();
+   check(dark<90,'dark film background during a break');
+   for(const [start,span,sign] of [[4.85,1.43,-1],[13.48,1.62,1]]){
+     const values=[];
+     for(let i=0;i<=8;i++){
+       audio.currentTime=start+span*i/8;await tick();
+       values.push(corner());
+     }
+     check((values[8]-values[0])*sign>110&&values.slice(1).every((v,i)=>
+       (v-values[i])*sign> -6&&Math.abs(v-values[i])<58),'smooth film exposure '+sign);
+   }
    audio.currentTime=11;await tick();
    check(stage.toDataURL()!==interlude,'three traces move even without beat data');
    window.currentBeatMap={beats:[9.5,10,10.5,11]};

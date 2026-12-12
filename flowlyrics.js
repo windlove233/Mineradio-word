@@ -336,6 +336,56 @@
     const age=t-cue.t,left=cue.span-age;
     return {cue,age,mix:smooth((age+.85)/1.43)*smooth(left/1.62)};
   }
+  function bottomWave(bins,h){
+    const wave=[];
+    for(let j=0;j<=96;j++){
+      let peak=0;
+      if(bins?.length){
+        const end=Math.ceil((j+1)*bins.length/97);
+        for(let b=floor(j*bins.length/97);b<end;b++){
+          const value=bins[b]-128;
+          if(Math.abs(value)>Math.abs(peak))peak=value;
+        }
+      }
+      const envelope=sin(Math.PI*j/96)**.55;
+      wave.push({x:(j-48)*1.39,y:h*.395+envelope*18*Math.tanh(peak/54)});
+    }
+    return wave;
+  }
+  // Sample the two projected pen paths and the same mini waveform used by
+  // the lyric view. Keep the densest samples near the camera, not the tail.
+  function sourceTrace(b,cues,cam,w,h,bins,direction){
+    if(b===0){
+      const wave=bottomWave(bins,h);
+      return Array.from({length:481},(_,j)=>{
+        const i=Math.min(95,floor(j/5)),a=wave[i],z=wave[i+1],f=j/5-i;
+        return {x:mix(a.x,z.x,f),y:mix(a.y,z.y,f),alpha:smooth(Math.min(j,480-j)/34)};
+      });
+    }
+    const grey=b===2,tip=grey?cam.echo:cam.head;
+    const rear=cam.u-3.8-w/258,points=[];
+    for(let j=0;j<=480;j++){
+      const q=(j-240)/240;
+      const u=cam.u+(q<0?(cam.u-rear)*q*(.25+.75*q*q):(tip-cam.u)*q);
+      const p=project(cam,trail(cues,u,grey));
+      p.alpha=smooth((u-rear)/1.16);
+      points.push(p);
+    }
+    let distance=0;
+    for(let i=480;i>=0&&distance<24;i--){
+      const p=points[i];
+      p.alpha*=smooth(distance/24);
+      if(i)distance+=Math.hypot(p.x-points[i-1].x,p.y-points[i-1].y);
+    }
+    return direction<0?points.reverse():points;
+  }
+  function scopePoint(source,f,w,h,u,y){
+    const x=(w+64)*(u-.5),v=h*.015+y;
+    if(!source)return {x,y:v,alpha:1};
+    const edge=smooth(Math.min(u,1-u)*(w+64)/28);
+    return {x:mix(source.x,x,f),y:mix(source.y,v,f),
+      alpha:mix(source.alpha,edge,smooth((f-.65)/.32))};
+  }
   // Interpolate the beat clock with matching velocities on each side of a beat.
   function danceBeat(beats,time){
     if(!(beats?.length>1))return time/.6;
@@ -464,7 +514,7 @@
   }
   const lyricTime=(raw,offset=0)=>Math.max(0,raw+offset-.1);
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   if(document.getElementById('flowlyrics-stage'))return;
@@ -580,13 +630,13 @@
     function film(t,alpha){
       ctx.save();
       ctx.setTransform(1,0,0,1,0,0);
-      const x=width*(.47+.07*sin(t*.27)),y=height*.52;
+      const x=width*.47,y=height*.52;
       const shade=ctx.createRadialGradient(x,y,0,x,y,Math.hypot(width,height)*.56);
       shade.addColorStop(0,'#31332c');shade.addColorStop(.52,'#1c211e');shade.addColorStop(1,'#090909');
       ctx.globalAlpha=alpha;ctx.fillStyle=shade;ctx.fillRect(0,0,width,height);
       const light=ctx.createRadialGradient(0,height*.64,0,0,height*.64,width*.66);
       light.addColorStop(0,'#bb532c');light.addColorStop(1,'#ab492200');
-      ctx.fillStyle=light;ctx.globalAlpha=alpha*(.13+.05*sin(t*.66));ctx.fillRect(0,0,width,height);
+      ctx.fillStyle=light;ctx.globalAlpha=alpha*.15;ctx.fillRect(0,0,width,height);
       if(!filmGrain){
         const tile=document.createElement('canvas');tile.width=tile.height=256;
         const c=tile.getContext('2d'),pixels=c.createImageData(256,256);
@@ -599,11 +649,28 @@
         c.putImageData(pixels,0,0);filmGrain=ctx.createPattern(tile,'repeat');
       }
       const frame=floor(t*24),dx=frame*73%256,dy=frame*137%256;
-      ctx.translate(-dx,-dy);ctx.globalAlpha=.064*alpha;ctx.fillStyle=filmGrain;
-      ctx.fillRect(dx,dy,width,height);
+      // Coarse moving emulsion over a fine grain layer at 24 film frames/s.
+      ctx.fillStyle=filmGrain;
+      for(const [size,amount] of [[1,.056],[Math.max(2,scale*1.1),.145]]){
+        ctx.save();ctx.scale(size,size);ctx.translate(-dx,-dy);
+        ctx.globalAlpha=amount*alpha;
+        ctx.fillRect(dx,dy,width/size+1,height/size+1);
+        ctx.restore();
+      }
+      // Dust and short hairline scratches are fixed to individual film frames.
+      const rand=i=>{const k=sin((frame*137+i)*78.233)*43758.5453;return k-floor(k);};
+      ctx.fillStyle='#f6dab0';
+      for(let i=0;i<9;i++){
+        ctx.globalAlpha=alpha*(.08+.28*rand(i+18));
+        ctx.beginPath();ctx.arc(rand(i)*width,rand(i+9)*height,scale*(.15+.6*rand(i+27)),0,2*pi);ctx.fill();
+      }
+      if(rand(40)>.89){
+        ctx.globalAlpha=.13*alpha;
+        ctx.fillRect(width*rand(41),height*rand(42),Math.max(1,.26*scale),height*.31);
+      }
       ctx.restore();
     }
-    function drawScope(part,t,bins,beats,alpha,rate){
+    function drawScope(part,t,bins,beats,open,rate,score,cam){
       const beat=danceBeat(beats,t),dt=t-trace?.time;
       const bands=scopeBands(bins,rate).map((samples,b)=>scopeSweep(samples,b,t));
       const fresh=!trace||trace.cue!==part.cue||!bins||!(dt>0&&dt<.2);
@@ -618,27 +685,50 @@
       const [bass,mid]=trace.bands;
       const pulse=(.5+.5*cos(2*pi*beat))**3;
       const swell=1+.13*pulse+.28*bass.level;
-      const colors=['#ffac73','#fff0c6','#92c7c2'];
+      const f=part.mix;
+      const colors=[[255,172,115],[255,240,198],[146,199,194]];
+      const inkColors=[[30,48,54],[32,33,37],[121,124,128]];
       ctx.save();
-      ctx.translate(0,h*.015+.48*sin(t*4.7));
-      ctx.globalCompositeOperation='screen';
       for(const b of [2,0,1]){
+        const source=f<1?sourceTrace(b,score.cues,cam,w,h,bins,part.cue.dir):null;
         const {level,out}=trace.bands[b],points=[];
         for(let j=0;j<out.length;j++){
-          const u=j/(out.length-1),mask=sin(pi*u)**.66;
+          const u=j/(out.length-1);
           const arch=sin(2*pi*u-beat*pi/4)*19;
           const shared=arch-32*bass.out[j]*bass.level-11*mid.out[j]*mid.level;
           // The outer voices meet and trade sides every four beats.
           const spread=32*cos(beat*pi/4+1.8*(u-.5));
           const own=out[j]*[76,59,37][b]*(.35+level);
           const y=shared+spread*(1-b)-own+sin(4*pi*u-b*1.7-beat*pi/2)*(6+level*5);
-          points.push({x:w*(u-.5)*.95,y:mask*112*Math.tanh(y*swell/112)});
+          points.push(scopePoint(source?.[j],f,w,h,u,112*Math.tanh(y*swell/112)));
         }
-        const opacity=alpha*(.58+.33*level+.08*pulse);
-        ctx.strokeStyle=colors[b];
-        stroke(points,opacity*.042,9);
-        stroke(points,opacity*.11,3.2);
-        stroke(points,opacity,[1.07,.89,.66][b]);
+        const opacity=open*mix([.86,.8,.6][b],.58+.33*level+.08*pulse,f);
+        const weight=mix([.79,.84,.64][b],[1.07,.89,.66][b],f);
+        const rgb=colors[b].map((v,i)=>Math.round(mix(inkColors[b][i],v,smooth((f-.29)/.35))));
+        ctx.strokeStyle='rgb('+rgb.join(',')+')';
+        ctx.globalCompositeOperation='screen';
+        const glow=opacity*smooth((f-.72)/.28);
+        stroke(points,glow*.042,9);
+        stroke(points,glow*.11,3.2);
+        ctx.globalCompositeOperation='source-over';
+        if(!source)stroke(points,opacity,weight);
+        else{
+          const outline=4*f*(1-f)*.31;
+          const color=ctx.strokeStyle;
+          // Keep the lyric pen taper until both endpoints have left the frame.
+          let start=0;
+          for(let i=1;i<points.length;i++){
+            if(i===480||Math.abs(points[i].alpha-points[start].alpha)>.055){
+              const segment=points.slice(start,i+1);
+              const a=opacity*(points[i].alpha+points[start].alpha)*.5;
+              ctx.strokeStyle='#211815';
+              stroke(segment,a*outline,weight+1.2);
+              ctx.strokeStyle=color;
+              stroke(segment,a,weight);
+              start=i;
+            }
+          }
+        }
       }
       ctx.restore();
     }
@@ -907,6 +997,16 @@
       ctx.restore();
     }
     function draw(score,t,bins,rawTime,beats=playbackBeats(),rate=window.analyser?.context?.sampleRate||48000) {
+      const scope=scopeAt(score,t);
+      if(scope?.mix===1){
+        // No camera, projected trails or lyric backgrounds in the sustained shot.
+        film(rawTime,1);
+        ctx.setTransform(scale,0,0,scale,width/2,height*.485);
+        ctx.lineCap=ctx.lineJoin='round';
+        drawScope(scope,rawTime,bins,beats,1,rate,score,null);
+        fadeOut(score,rawTime);
+        return;
+      }
       const cam=camera(score,t,width/scale,height/scale);
       ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
       const {memory,blue}=cam.palette;
@@ -929,18 +1029,16 @@
       ctx.strokeStyle=ctx.fillStyle=ink;ctx.lineCap=ctx.lineJoin='round';
       ctx.textAlign='center';ctx.textBaseline='middle';
 
-      const scope=scopeAt(score,t);
       const open=1-(shot?.opacity||0);
       const flow=open*(1-(scope?.mix||0));
       if(scope){
-        const alpha=open*scope.mix;
-        film(rawTime,alpha);
-        drawScope(scope,rawTime,bins,beats,alpha,rate);
+        film(rawTime,scope.mix);
+        drawScope(scope,rawTime,bins,beats,open,rate,score,cam);
       }
       else trace=null;
       if(flow>0){
         ctx.save();
-        drawTrail(score.cues,cam,flow);
+        if(!scope)drawTrail(score.cues,cam,flow);
         const i=floor(cam.u),level=energy(bins);
         for(let j=Math.max(0,i-3);j<=Math.min(score.cues.length-1,i+2);j++){
           const cue=score.cues[j];
@@ -949,23 +1047,18 @@
         ctx.restore();
       }
       if(shot)drawFrame(shot);
-      if(flow>0){
-        const wave=[];
-        for(let j=0;j<=96;j++){
-          let peak=0;
-          if(bins?.length){
-            const end=Math.ceil((j+1)*bins.length/97);
-            for(let b=floor(j*bins.length/97);b<end;b++){
-              const value=bins[b]-128;
-              if(Math.abs(value)>Math.abs(peak))peak=value;
-            }
-          }
-          const envelope=sin(pi*j/96)**.55;
-          wave.push({x:(j-48)*1.39,y:height*.395/scale+envelope*18*Math.tanh(peak/54)});
-        }
+      if(flow>0&&!scope){
+        const wave=bottomWave(bins,height/scale);
+        const taper=ctx.createLinearGradient(wave[0].x,0,wave.at(-1).x,0);
+        taper.addColorStop(0,ink+'00');taper.addColorStop(.07,ink);
+        taper.addColorStop(.93,ink);taper.addColorStop(1,ink+'00');
+        ctx.strokeStyle=taper;
         stroke(wave,.86*flow,.79);
       }
       if(!scope)transition(shot,cam);
+      fadeOut(score,rawTime);
+    }
+    function fadeOut(score,rawTime){
       const fade=score.duration>0?smooth(1-(score.duration-rawTime)/Math.min(1.5,score.duration*.08)):0;
       if(fade>0){
         ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=fade;
