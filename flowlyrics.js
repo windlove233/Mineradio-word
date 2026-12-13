@@ -17,17 +17,17 @@
   const newSurface=()=>workerMode?new OffscreenCanvas(1,1):document.createElement('canvas');
   const metrics=workerMode||typeof document!=='undefined'?newSurface().getContext('2d'):null;
   const unit = ch => /[^\x00-\xff]/.test(ch) ? 1 : .596;
-  function layout(text, native, start, span, translation=false,style=faces) {
+  function layout(text, native, start, span, translation=false,style=faces,modes=defaults) {
     const letters=chars(text);
-    if(metrics)metrics.font='100px '+style[+translation];
+    if(metrics)metrics.font=modes.weight+' 100px '+style[+translation];
     const widths=letters.map(ch=>{
       const advance=metrics ? metrics.measureText(ch).width/100||unit(ch) : unit(ch);
-      return advance*(/\s/.test(ch)?.86:unit(ch)===1?.955:.975);
+      return Math.max(.04,advance*(/\s/.test(ch)?.86:unit(ch)===1?.955:.975)+modes.spacing/100);
     });
 
     const width=widths.reduce((a,b)=>a+b,0);
-    const rows=Math.min(5,Math.max(1,Math.ceil(width*(translation?11:15)/238)));
-    const rowSize=Math.min(style===paperFaces?(translation?13:18):style===memoryFaces?(translation?14:20):(translation?15:22),238*rows/Math.max(1,width));
+    const rows=Math.min(5,Math.max(1,Math.ceil(width*(translation?11:15)*modes.size/23800)));
+    const rowSize=Math.min((style===paperFaces?(translation?13:18):style===memoryFaces?(translation?14:20):(translation?15:22))*modes.size/100,238*rows/Math.max(1,width));
     let pos=0, index=0;
     const groups=[[]];
     let edge=width/rows;
@@ -44,7 +44,7 @@
          (pos>=edge-2 && /\s/.test(letters[j-1])))){
         groups.push([]);edge=pos+(width-pos)/(rows-groups.length+1);
       }
-      groups.at(-1).push({ch:letters[j],w,onset,hold,progress});
+      groups.at(-1).push({ch:letters[j],w,onset:modes.reveal?onset:0,hold,progress});
       pos+=w;
       index+=letters[j].length;
     }
@@ -61,9 +61,106 @@
     });
     return {glyphs:groups.flat(), height:rowSize*1.09*groups.length};
   }
-  const defaults={lines:true,depth:true,record:true,scope:true,translation:true,delay:100};
-  function plan(lines,title,artist,duration,options={}) {
+  const defaults={lines:true,depth:true,record:true,scope:true,translation:true,delay:100,
+    theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,camera:100,
+    dissolve:100,frequency:24,adaptive:true,grain:100,light:100,performance:'balanced',gpu:false};
+  const choices={
+    theme:{origin:'初始',paper:'纸白',memory:'回忆',cinema:'胶片',midnight:'午夜',mist:'雾'},
+    font:{auto:'场景字体',sans:'黑体',serif:'宋体',mono:'等宽'},
+    performance:{eco:'节能 · 1080p30',balanced:'均衡 · 1080p60',high:'高画质 · 1440p120',ultra:'极致 · 2160p60'}
+  };
+  const ranges={delay:[-1000,1000,50],weight:[300,800,100],size:[70,135,5],spacing:[-5,25,1],
+    camera:[0,150,5],dissolve:[0,150,5],frequency:[8,40,2],grain:[0,150,5],light:[0,150,5]};
+  const sceneNames={auto:'自动',lines:'线条歌词',depth:'3D 歌词',record:'黑胶唱片',scope:'示波器',plain:'纯白',out:'淡出'};
+  function sanitize(input){
+    const result={...defaults};
+    for(const key of Object.keys(defaults)){
+      const value=input?.[key];
+      if(ranges[key]){
+        if(Number.isFinite(value))result[key]=clamp(Math.round(value),...ranges[key]);
+      }else if(choices[key]){
+        if(typeof value==='string'&&Object.hasOwn(choices[key],value))result[key]=value;
+      }else if(typeof value==='boolean')result[key]=value;
+    }
+    return result;
+  }
+  function markers(rows){
+    const points=new Map();
+    if(Array.isArray(rows))for(const row of rows.slice(0,500)){
+      if(Number.isFinite(row?.time)&&row.time>=0&&row.time<86400&&
+         typeof row.scene==='string'&&Object.hasOwn(sceneNames,row.scene))
+        points.set(Math.round(row.time*100)/100,row.scene);
+    }
+    return Array.from(points,([time,scene])=>({time,scene})).sort((a,b)=>a.time-b.time);
+  }
+  function preferences(data){
+    if(data?.version!=null&&![1,2].includes(data.version))throw Error('不支持此版本的配置');
+    const songs=Object.create(null);
+    for(const [key,v] of Object.entries(data?.songs||{})){
+      if(!/^s[0-9a-f]{16}$/.test(key)||!v)continue;
+      songs[key]={options:v.options?sanitize(v.options):null,points:markers(v.points)};
+    }
+    return {version:2,enabled:data?.enabled===true,global:sanitize(data?.global||data),songs};
+  }
+  // Do not copy local paths, titles or provider IDs into exported profiles.
+  function songKey(song){
+    if(!song)return '';
+    const id=globalThis.beatMapSongKey?.(song)||JSON.stringify([song.localKey,song.id,song.name||song.title,song.artist,song.duration]);
+    let hash=14695981039346656037n;
+    for(let i=0;i<id.length;i++)hash=BigInt.asUintN(64,(hash^BigInt(id.charCodeAt(i)))*1099511628211n);
+    return 's'+hash.toString(16).padStart(16,'0');
+  }
+  function schedule(lines,title,artist,duration,options,points=[],beats=[]){
+    const saved=new Map(),base=plan(lines,title,artist,duration,options,beats);
+    const list=markers(points).filter(p=>options[p.scene]!==false);
+    if(!list.length)return base;
+    base.at=time=>{
+      const mark=list.findLast(p=>p.time<=time);
+      const name=mark?.scene;
+      if(!name||name==='auto'||name==='out')return {score:base,mark};
+      if(!saved.has(name)){
+        const instrumental=name==='record'||name==='scope';
+        const modes={...options,lines:name==='lines',depth:name==='depth',
+          record:instrumental?name==='record':name!=='plain'&&options.record,
+          scope:instrumental?name==='scope':name!=='plain'&&options.scope};
+        saved.set(name,plan(instrumental?[]:lines,title,artist,duration,modes,beats));
+      }
+      return {score:saved.get(name),mark};
+    };
+    return base;
+  }
+  function arrange(cues,beats,modes){
+    const repeats=new Map(),pulses=beats||[];
+    let index=0;
+    for(const v of cues){
+      const key=v.text.toLowerCase().trim();
+      const repeated=repeats.has(key)&&v.t-repeats.get(key)>12;
+      if(!v.cover&&!repeats.has(key))repeats.set(key,v.t);
+      const energy=[];
+      while(index<pulses.length){
+        const b=pulses[index],time=b?.time??b;
+        if(time>=v.t+v.span)break;
+        index++;
+        if(time<v.t)continue;
+        const intensity=Number(b?.strength??.45),impact=Number(b?.impact??intensity);
+        const spectrum=Number(b?.low||0)*.5+Number(b?.body||0)*.3+Number(b?.snap||0)*.2;
+        energy.push(clamp(.48*intensity+.36*impact+.16*spectrum)||0);
+      }
+      const loud=energy.reduce((n,x)=>n+x,0)/Math.max(1,energy.length);
+      const tempo=clamp(energy.length/v.span/3),density=clamp(chars(v.text).length/v.span/10);
+      const drive=.55*loud+.18*tempo+.12*density+.15*Number(repeated);
+      v.drive=modes.adaptive&&energy.length?drive:.5;
+      v.motion=modes.camera/100*(1+.65*(v.drive-.5));
+    }
+  }
+  function plan(lines,title,artist,duration,options={},beats=[]) {
     const modes={...defaults,...options};
+    const custom={sans:memoryFaces,serif:faces,mono:paperFaces}[modes.font];
+    function typeset(v,style){
+      v.style=custom||style;v.weight=modes.weight;
+      v.main=layout(v.text,v.words,v.t,v.span,false,v.style,modes);
+      v.sub=layout(v.translation,[],v.t,v.span,true,v.style,modes);
+    }
     const sorted=(lines||[]).filter(v=>v && !v.fallback && Number.isFinite(v.t) &&
       v.t>=0 && typeof v.text==='string' && v.text.trim()).slice().sort((a,b)=>a.t-b.t);
     if(sorted.length===1&&/^(纯音乐|纯音乐请欣赏|暂无歌词|instrumental|no lyrics)$/i.test(
@@ -112,9 +209,7 @@
       v.span=span;
       const phase=i%12,prev=cues[i-1];
       v.memory=modes.lines&&!v.cover&&phase>=3&&phase<=6;
-      v.style=v.plain?faces:v.memory?memoryFaces:phase>=7&&phase<=10?faces:paperFaces;
-      v.main=layout(v.text,v.words,v.t,span,false,v.style);
-      v.sub=layout(v.translation,[],v.t,span,true,v.style);
+      typeset(v,v.plain?faces:v.memory?memoryFaces:phase>=7&&phase<=10?faces:paperFaces);
       v.thread=modes.lines&&!!v.translation&&!v.cover&&!v.memory&&(i%3===0||phase===2);
       v.gap=v.thread?13:1;
       if(v.thread){
@@ -164,6 +259,7 @@
     }
     // Shorter phrases can share a shot. Only the last five remain in the wide view.
     // Skip record cards and rapid fragments that would make the pan frantic.
+    arrange(cues,beats,modes);
     const frames=[];
     const depthOnly=modes.depth&&!modes.lines;
     for(let start=depthOnly?0:Math.min(7,Math.max(0,count-6));modes.depth&&start<count;start++){
@@ -177,6 +273,13 @@
         continue;
       }
       if(start+4>=count)break;
+      if(modes.adaptive&&beats?.length){
+        let peak=start;
+        for(let i=start+1;i<=Math.min(start+4,count-5);i++){
+          if(cues[i].drive>cues[peak].drive+.06&&cues.slice(i,i+5).every(v=>!v.cover&&v.span>=1.18))peak=i;
+        }
+        start=peak;
+      }
       const group=cues.slice(start,start+5);
       while(group.length<8&&start+group.length<count-1&&
             group.at(-1).t+group.at(-1).span-group[0].t<17){
@@ -188,14 +291,12 @@
       // Leave enough time for the wide composition before the final fade.
       if(start+group.length===count&&duration&&group.at(-1).span<Math.min(1.5,duration*.08)+1)continue;
       addFrame(group);
-      start+=23;
+      start+=Math.max(group.length,modes.frequency)-1;
     }
     function addFrame(group){
       group.forEach(v=>{
         v.framed=true;
-        v.style=memoryFaces;
-        v.main=layout(v.text,v.words,v.t,v.span,false,v.style);
-        v.sub=layout(v.translation,[],v.t,v.span,true,v.style);
+        typeset(v,memoryFaces);
         v.height=v.main.height+(v.translation?v.sub.height+v.gap:0);
       });
       frames.push({group,start:group[0].t,end:group.at(-1).t+group.at(-1).span});
@@ -291,8 +392,10 @@
     // Ease the horizontal offset back to zero before reversing direction.
     const bias=album*(1-smooth((u%12-5.4)/.6));
     p.x-=dir*42*bias;
-    p.z-=mix(438+12*cos(u*2.1+t*.32),528,album);
-    p.y+=mix(2.4*sin(t*.42)+3*sin(u*Math.PI*2),-46,album);
+    const k=clamp(u,0,score.cues.length-1),a=floor(k);
+    const motion=mix(score.cues[a].motion,(score.cues[a+1]||score.cues[a]).motion,smooth(k-a));
+    p.z-=mix(438+12*motion*cos(u*2.1+t*.32),528,album);
+    p.y+=mix(motion*(2.4*sin(t*.42)+3*sin(u*Math.PI*2)),-46,album);
     if(solo)p.x+=7*sin(t*.17);
     if(score.duration>0)p.x+=score.cues.at(-1).dir*32*smooth(1-(score.duration-t)/2.2);
     p.roll=0;
@@ -544,8 +647,8 @@
       const pull=slot===4?smooth((t-beat+.47)/(duration+.47)):0;
       const dir=j%2?-1:1;
       const plane=v.plane;
-      const travel=clamp(duration/1.6,.96,1);
-      const reveal=clamp(v.span/1.9,.78,1);
+      const travel=clamp(duration/1.6,.96,1)*v.motion;
+      const reveal=clamp(v.span/1.9,.78,1)*Math.min(1.2,v.motion);
       const approach=clamp(1.05/v.fit,1,1.38);
       const zoom=slot===4?wide*Math.pow(1.86,reveal*(1-pull)):
         [1.22,1.18,1.23,1.20][slot]*approach*Math.pow(1.24,dir*travel*(q-.5));
@@ -553,8 +656,8 @@
       const lens=wide*600,distance=lens*plane.unit/zoom;
       // A shared lateral arc carries motion through the zoom reversals.
       const arc=(t-start)*.57;
-      const x=slot===4?8*(1-pull):plane.x*.9+9*sin(arc)+dir*(q-.5)*6;
-      const y=slot===4?13*(1-pull):plane.y*.92+5*cos(arc)+(q-.5)*4;
+      const x=slot===4?8*(1-pull):plane.x*.9+v.motion*(9*sin(arc)+dir*(q-.5)*6);
+      const y=slot===4?13*(1-pull):plane.y*.92+v.motion*(5*cos(arc)+(q-.5)*4);
       const z=plane.z-distance;
       layers.push({j,slot,x,y,z,lens,distance,zoom,pull,clock,weight});
       focus=Math.max(focus,4*weight*(1-weight));
@@ -574,7 +677,7 @@
   }
   const lyricTime=(raw,offset=0,delay=100)=>Math.max(0,raw+offset-delay/1000);
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={preferences,sanitize,markers,songKey,schedule,scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   // Run the same scene code in a dedicated worker when WebCodecs is available.
@@ -613,13 +716,70 @@
     return map?.cameraBeats?.length?map.cameraBeats:map?.beats?.length?map.beats:map?.kicks;
   }
 
+  // The scene stays on Canvas. Only the final color, bloom and grain pass
+  // uses a second surface, so losing a GPU context never takes down playback.
+  function makeGrade(){
+    const surface=newSurface(),gl=surface.getContext('webgl2',{alpha:false,antialias:false,depth:false});
+    if(!gl)return null;
+    const program=gl.createProgram();
+    function attach(type,source){
+      const shader=gl.createShader(type);
+      gl.shaderSource(shader,'#version 300 es\n'+source);gl.compileShader(shader);
+      if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(program,shader);gl.deleteShader(shader);
+    }
+    attach(gl.VERTEX_SHADER,`out vec2 uv;
+      void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
+        uv=vec2(p.x,1.-p.y);gl_Position=vec4(2.*p-1.,0.,1.);}`);
+    attach(gl.FRAGMENT_SHADER,`precision highp float;
+      uniform sampler2D scene;
+      uniform vec3 tint;
+      uniform vec4 fx;
+      in vec2 uv;out vec4 result;
+      void main(){
+        vec3 c=texture(scene,uv).rgb;
+        if(fx.x<-.2)c=1.-c;
+        vec3 blend=fx.x>0.?c*tint:1.-(1.-c)*(1.-tint);
+        c=mix(c,blend,abs(fx.x));
+        vec2 d=uv-vec2(.5,.45);
+        float shade=length(d)*abs(fx.y)*.65;
+        vec2 texel=2./vec2(textureSize(scene,0));
+        vec3 glow=(texture(scene,uv+texel).rgb+texture(scene,uv-texel).rgb+
+          texture(scene,uv+texel*vec2(1.,-1.)).rgb+texture(scene,uv-texel*vec2(1.,-1.)).rgb)*.25;
+        c+=max(glow-.72,0.)*.12*max(0.,fx.y);
+        c=mix(c,fx.y>0.?vec3(.09):vec3(1.),shade);
+        float noise=fract(52.982*fract(dot(gl_FragCoord.xy+fx.w,vec2(.06711,.00584))))-.5;
+        result=vec4(c+fx.z*noise,1.);
+      }`);
+    gl.linkProgram(program);
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+    for(const key of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,key,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    const color=gl.getUniformLocation(program,'tint'),fx=gl.getUniformLocation(program,'fx');
+    return (canvas,ctx,tint,look,time)=>{
+      if(gl.isContextLost())return false;
+      if(surface.width!==canvas.width||surface.height!==canvas.height){
+        surface.width=canvas.width;surface.height=canvas.height;gl.viewport(0,0,canvas.width,canvas.height);
+      }
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);
+      const hex=parseInt(tint?.slice(1)||'ffffff',16);
+      gl.uniform3f(color,(hex>>16)/255,((hex>>8)&255)/255,(hex&255)/255);
+      const strength=look.theme==='midnight'?-.54:look.theme==='paper'?-.18:tint?.54:0;
+      gl.uniform4f(fx,strength,(look.light-100)/100,look.grain*(look.theme==='cinema'?.0007:.0001),floor(time*25));
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      if(gl.getError()!==gl.NO_ERROR)return false;
+      ctx.drawImage(surface,0,0);return true;
+    };
+  }
   // Playback and offline encoding have independent texture caches and surfaces.
   function createRenderer(canvas){
     const ctx=canvas.getContext('2d',{alpha:false});
     if(!ctx)return;
     const ink='#1e3036';
     const pi=Math.PI;
-    let width,height,scale,paper;
+    let width,height,scale,paper,look=defaults,gpuGrade;
     const diffusion=newSurface();
     const soft=diffusion.getContext('2d');
     const channels=newSurface();
@@ -634,7 +794,8 @@
       grain.fillRect(x,y,1,1);
     }
     function resize(fixedWidth,fixedHeight) {
-      const ratio=fixedWidth?1:Math.min(devicePixelRatio||1,2,2560/Math.max(1,innerWidth));
+      const cap={eco:1920,balanced:1920,high:2560,ultra:3840};
+      const ratio=fixedWidth?1:Math.min(devicePixelRatio||1,cap[settings.performance]/Math.max(1,innerWidth,innerHeight*16/9));
       const w=fixedWidth||Math.max(1,Math.round(innerWidth*ratio)),h=fixedHeight||Math.max(1,Math.round(innerHeight*ratio));
       if(w===width && h===height)return false;
       canvas.width=width=w;canvas.height=height=h;
@@ -742,7 +903,7 @@
       ctx.fillStyle=filmGrain;
       for(const [size,amount] of [[1,.043],[Math.max(2,scale),.103]]){
         ctx.save();ctx.scale(size,size);ctx.translate(-dx,-dy);
-        ctx.globalAlpha=amount*alpha;
+        ctx.globalAlpha=amount*alpha*look.grain/100;
         ctx.fillRect(dx,dy,width/size+1,height/size+1);
         ctx.restore();
       }
@@ -895,6 +1056,15 @@
       }
       ctx.globalAlpha=alpha*open;
       ctx.beginPath();ctx.arc(0,0,28,0,2*pi);ctx.fill();
+      if(ctx.createConicGradient){
+        const sheen=ctx.createConicGradient(.28+.09*sin(age),0,0);
+        for(const t of [0,.5,1])sheen.addColorStop(t,'#ffffff00');
+        for(const t of [.12,.62]){
+          sheen.addColorStop(t-.08,'#ffffff00');sheen.addColorStop(t,'#b5d5ec58');
+          sheen.addColorStop(t+.06,'#ffffff00');
+        }
+        ctx.fillStyle=sheen;ctx.fill();
+      }
       ctx.rotate(age*.94);
       ctx.strokeStyle='#deeff0';ctx.lineWidth=.46;
       for(let r=12;r<27;r+=2){
@@ -905,6 +1075,11 @@
       }
       ctx.globalAlpha=alpha*open;ctx.fillStyle='#e6c69e';
       ctx.beginPath();ctx.arc(0,0,10,0,2*pi);ctx.fill();
+      if(look.art){
+        ctx.save();ctx.clip();
+        const {width:w,height:h}=look.art,d=Math.min(w,h);
+        ctx.drawImage(look.art,(w-d)/2,(h-d)/2,d,d,-10,-10,20,20);ctx.restore();
+      }
       ctx.fillStyle=ink;ctx.beginPath();ctx.arc(0,0,1.7,0,2*pi);ctx.fill();
       ctx.beginPath();ctx.arc(0,-6,1,0,2*pi);ctx.fill();
       ctx.restore();
@@ -976,7 +1151,7 @@
           if(!a)continue;
           const breathe=glyph.hold>.46?smooth(d/glyph.hold):0;
           paint.globalAlpha=alpha*a*(sub?.88:1);
-          const face=glyph.font+'px '+v.style[+sub];
+          const face=v.weight+' '+glyph.font+'px '+v.style[+sub];
           if(font!==face)paint.font=font=face;
           const blur=scale*(depthBlur+(v.memory?0:defocus*1.65+(1-a)*1.45));
           const filter=blur>.45?'blur('+Math.round(blur*2)/2+'px)':'none';
@@ -1109,7 +1284,7 @@
       const blue=cam.palette.blue;
       const paperEdge=cam.palette.paper*blue*4*(1-(shot?.opacity||0));
       const split=shot?.focus||0;
-      const power=Math.max(blend*.7,split*.36,cross*.42,paperEdge*.37);
+      const power=clamp(Math.max(blend*.7,split*.36,cross*.42,paperEdge*.37)*look.dissolve/100);
       if(power<.015)return;
       // One small diffusion buffer for lettering and strokes together.
       soft.imageSmoothingQuality='high';
@@ -1157,14 +1332,61 @@
       for(const [i,row] of [cue.main,cue.sub].entries()){
         ctx.globalAlpha=i?.66:1;
         for(const g of row.glyphs){
-          ctx.font=g.font+'px '+cue.style[i];
+          ctx.font=cue.weight+' '+g.font+'px '+cue.style[i];
           ctx.fillText(g.ch,g.x,top+g.y+g.font*.56);
         }
         top+=row.height+2;
       }
       ctx.restore();
     }
-    function draw(score,t,bins,rawTime,beats=playbackBeats(),rate=window.analyser?.context?.sampleRate||48000) {
+    function draw(base,t,bins,rawTime,beats=playbackBeats(),rate=window.analyser?.context?.sampleRate||48000) {
+      const {score,mark}=base.at?.(rawTime)||{score:base};
+      look=score.modes;
+      render(score,t,bins,rawTime,beats,rate);
+      const cue=score.cues.findLast(v=>v.t<=t)||score.cues[0];
+      ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;
+      if(!cue.plain){
+        grade(rawTime);
+        if(mark&&mark.time>0&&mark.scene!=='out'){
+          ctx.globalAlpha=.52*look.dissolve/100*(1-smooth((rawTime-mark.time)/.48));
+          ctx.fillStyle=look.theme==='midnight'?'#141c2a':'#fff';ctx.fillRect(0,0,width,height);
+        }
+      }
+      if(mark?.scene==='out'){
+        ctx.globalAlpha=smooth((rawTime-mark.time)/1.5);
+        ctx.fillStyle='#000';ctx.fillRect(0,0,width,height);
+      }
+      ctx.restore();
+    }
+    function grade(time){
+      const tint={paper:'#ffffff',memory:'#ffdbe3',cinema:'#ffdd8a',mist:'#badcf5',midnight:'#172d4c'}[look.theme];
+      const shade=(look.light-100)/100;
+      if(look.gpu){
+        try{
+          if(gpuGrade===undefined)gpuGrade=makeGrade();
+          if(gpuGrade?.(canvas,ctx,tint,look,time))return;
+        }catch(error){console.warn('FlowLyrics WebGL2',error);}
+        gpuGrade=null;
+      }
+      if(tint){
+        if(look.theme==='midnight'){
+          ctx.globalCompositeOperation='difference';ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);
+          ctx.globalCompositeOperation='screen';
+        }else ctx.globalCompositeOperation=look.theme==='paper'?'screen':'multiply';
+        ctx.fillStyle=tint;ctx.globalAlpha=look.theme==='paper'?.18:.54;ctx.fillRect(0,0,width,height);
+      }
+      ctx.globalCompositeOperation='source-over';
+      if(shade){
+        const glow=ctx.createRadialGradient(width*.5,height*.45,0,width*.5,height*.45,Math.hypot(width,height)*.56);
+        glow.addColorStop(0,'transparent');glow.addColorStop(1,shade>0?'#171725':'#fff');
+        ctx.globalAlpha=Math.abs(shade)*.5;ctx.fillStyle=glow;ctx.fillRect(0,0,width,height);
+      }
+      if(look.theme==='cinema'){
+        ctx.globalAlpha=.28*look.grain/100;
+        ctx.drawImage(fog,-width*.1*(floor(time*25)%3),0,width*1.3,height);
+      }
+    }
+    function render(score,t,bins,rawTime,beats,rate){
       const scope=scopeAt(score,t);
       if(scope?.mix===1){
         // No camera, projected trails or lyric backgrounds in the sustained shot.
@@ -1282,16 +1504,13 @@
   }
 
   // Store the overlay separately from MR's numeric shader preset.
-  const storageKey='flowlyrics.preferences.v1';
-  let saved={};
-  try{saved=JSON.parse(localStorage.getItem(storageKey))||{};}catch{}
-  const settings={...defaults};
-  for(const key of Object.keys(defaults)){
-    if(typeof saved[key]===typeof defaults[key])settings[key]=saved[key];
-  }
-  settings.delay=clamp(settings.delay,-1000,1000);
+  const storageKey='flowlyrics.preferences.v2';
+  let saved=preferences(),activeKey='',selectedSong,settings=saved.global,points=[];
+  try{saved=preferences(JSON.parse(localStorage.getItem(storageKey)||localStorage.getItem('flowlyrics.preferences.v1')));}catch{}
+  settings=saved.global;
   function persist(){
-    try{localStorage.setItem(storageKey,JSON.stringify({...settings,enabled}));}
+    saved.enabled=enabled;
+    try{localStorage.setItem(storageKey,JSON.stringify(saved));}
     catch{window.showToast?.('悬浮歌词设置未能保存');}
   }
   let enabled=false,score,source,track,media,token,length,duration,previous,failed=false;
@@ -1397,7 +1616,131 @@
     <fieldset><legend>间奏场景</legend>
     <div>${toggle('record','黑胶唱片')}${toggle('scope','示波器')}</div>
     <small></small></fieldset>`;
+  const appearance=document.createElement('section'),system=document.createElement('section');
+  const slider=(key,name)=>`<label>${name}<output></output><input type="range" aria-label="${name}" data-flow="${key}"
+    min="${ranges[key][0]}" max="${ranges[key][1]}" step="${ranges[key][2]}"></label>`;
+  const select=(key,name)=>`<label>${name}<select data-flow="${key}">${Object.entries(choices[key])
+    .map(([id,title])=>`<option value="${id}">${title}</option>`).join('')}</select></label>`;
+  lyricsBox.insertAdjacentHTML('beforeend',`<fieldset><legend>文字排版</legend>
+    ${select('font','字体')}${slider('weight','字重')}${slider('size','字号')}${slider('spacing','字间距')}${toggle('reveal','逐字浮现')}</fieldset>`);
+  motionBox.insertAdjacentHTML('beforeend',`<details><summary>镜头与转场</summary>
+    ${toggle('adaptive','跟随音乐强弱')}${slider('camera','运镜幅度')}${slider('dissolve','转场强度')}
+    ${slider('frequency','3D 场景间隔')}</details>
+    <details><summary>单曲演出</summary>
+    <label><input type="checkbox" id="flow-remember">为这首歌单独保存视觉设置</label>
+    <small>时间轴仅用于当前歌曲。未勾选的场景会跳过。</small>
+    <div class="flow-time"><input aria-label="歌曲时间" type="text" placeholder="分:秒" value="0:00">
+    <button type="button">取当前时间</button></div>
+    <div class="flow-time"><select aria-label="演出场景"></select><button type="button">写入场景</button></div>
+    <ol></ol><small role="status"></small></details>`);
+  appearance.innerHTML=`<fieldset><legend>悬浮歌词 · 画面</legend>${select('theme','视觉预设')}
+    ${slider('grain','胶片颗粒')}${slider('light','光影强度')}</fieldset>`;
+  system.innerHTML=`<details><summary>悬浮歌词 · 性能与配置</summary>
+    ${select('performance','预览')}${toggle('gpu','WebGL2 后期加速')}
+    <div><button type="button">导出配置</button><button type="button">导入配置</button></div>
+    <input type="file" accept=".json" hidden><button type="button">恢复当前视觉默认值</button>
+    <small role="status"></small></details>`;
+  const boxes=[lyricsBox,motionBox,appearance,system];
+  const remember=motionBox.querySelector('#flow-remember'),list=motionBox.querySelector('ol');
+  const timeField=motionBox.querySelector('.flow-time input'),sceneField=motionBox.querySelector('.flow-time select');
+  const [stamp,write]=motionBox.querySelectorAll('button');
+  const notice=motionBox.querySelector('[role=status]');
+  const clockText=t=>floor(t/60)+':'+(t%60).toFixed(2).padStart(5,'0');
+  for(const [key,name] of Object.entries(sceneNames))sceneField.add(new Option(name,key));
+  let artwork,artRequest;
+  async function coverBitmap(song){
+    try{
+      if(!song||typeof createImageBitmap!=='function')return null;
+      const url=window.songCoverSrc?.(song,320)||song.cover;
+      if(!url)return null;
+      const response=await fetch(url,{signal:AbortSignal.timeout(4500)});
+      if(!response.ok)return null;
+      const blob=await response.blob();
+      if(blob.size>12000000||!blob.type.startsWith('image/'))return null;
+      return await createImageBitmap(blob,{resizeWidth:320});
+    }catch{return null;}
+  }
+  function syncProfile(song){
+    if(song!==selectedSong){
+      artwork?.close();artwork=null;
+      const request=artRequest=coverBitmap(song);
+      request.then(image=>{
+        if(request!==artRequest)return image?.close();
+        if(image){artwork=image;previous=source=undefined;}
+      });
+    }
+    selectedSong=song;activeKey=songKey(song);
+    const local=saved.songs[activeKey];
+    settings=local?.options||saved.global;points=local?.points||[];
+    source=previous=undefined;
+    remember.checked=!!local?.options;
+    remember.disabled=stamp.disabled=write.disabled=!activeKey;
+    notice.textContent=activeKey?'':'请先选择歌曲';
+    describe();showPoints();
+  }
+  function showPoints(){
+    list.replaceChildren();
+    for(const point of points){
+      const row=document.createElement('li'),jump=document.createElement('button'),remove=document.createElement('button');
+      jump.type=remove.type='button';
+      jump.textContent=clockText(point.time)+'  '+sceneNames[point.scene]+(settings[point.scene]===false?' · 已停用':'');
+      jump.onclick=()=>{
+        timeField.value=clockText(point.time);sceneField.value=point.scene;
+        if(window.audio)window.audio.currentTime=point.time;
+      };
+      remove.textContent='删除';
+      remove.onclick=()=>savePoints(points.filter(p=>p!==point));
+      row.append(jump,remove);list.append(row);
+    }
+  }
+  function savePoints(rows){
+    if(!activeKey)return;
+    const local=saved.songs[activeKey]??={options:null};
+    local.points=markers(rows);syncProfile(selectedSong);persist();update();
+  }
+  remember.onchange=()=>{
+    if(!activeKey)return;
+    saved.songs[activeKey]={options:remember.checked?{...settings}:null,points};
+    syncProfile(selectedSong);persist();update();
+  };
+  stamp.onclick=()=>timeField.value=clockText(Math.round((window.audio?.currentTime||0)*100)/100);
+  write.onclick=()=>{
+    const match=/^(?:(\d+):)?(\d+(?:\.\d{1,2})?)$/.exec(timeField.value.trim());
+    const time=match?Number(match[1]||0)*60+Number(match[2]):NaN;
+    if(!Number.isFinite(time)||match[1]&&match[2]>=60||time>=(window.audio?.duration||86400))
+      return notice.textContent='请输入歌曲范围内的分:秒或秒数';
+    if(points.length>=500&&!points.some(p=>p.time===time))return notice.textContent='每首歌最多 500 个时间点';
+    savePoints([...points.filter(p=>p.time!==time),{time,scene:sceneField.value}]);
+  };
+  const [download,upload,reset]=system.querySelectorAll('button'),file=system.querySelector('input[type=file]');
+  const feedback=system.querySelector('[role=status]');
+  download.onclick=()=>{
+    const link=document.createElement('a');
+    link.download='FlowLyrics-v2.json';link.href=URL.createObjectURL(new Blob([JSON.stringify(saved,null,2)],{type:'application/json'}));
+    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),10000);
+  };
+  upload.onclick=()=>file.click();
+  file.onchange=async()=>{
+    const input=file.files[0];if(!input)return;
+    file.value='';
+    try{
+      if(input.size>4000000)throw Error();
+      const data=JSON.parse(await input.text());
+      if(data?.version!==2||!data.global||!data.songs||typeof data.global.lines!=='boolean')throw Error();
+      const imported=preferences(data);
+      if(!window.confirm('替换全局设置和单曲演出？建议先导出当前配置。'))return;
+      saved=imported;syncProfile(selectedSong);persist();update();feedback.textContent='已导入配置';
+    }catch{feedback.textContent='请选择有效的 FlowLyrics v2 配置文件';}
+  };
+  reset.onclick=()=>{Object.assign(settings,defaults);describe();showPoints();persist();source=previous=undefined;update();};
   function describe(){
+    for(const box of boxes)for(const control of box.querySelectorAll('[data-flow]')){
+      const key=control.dataset.flow;
+      if(control.type==='checkbox')control.checked=settings[key];
+      else control.value=settings[key];
+      const value=control.parentElement.querySelector('output');
+      if(value)value.textContent=settings[key]+(key==='frequency'?' 句':key==='weight'?'':'%');
+    }
     lyricsBox.querySelector('output').textContent=settings.delay+' ms';
     const [verse,rest]=motionBox.querySelectorAll('small');
     verse.textContent=settings.lines&&settings.depth?'随乐句穿插两种场景。':
@@ -1405,15 +1748,14 @@
     rest.textContent=settings.record&&settings.scope?'前奏和尾奏用唱片，长间奏和纯音乐用示波器。':
       settings.record||settings.scope?'前奏、间奏、尾奏及纯音乐均使用所选场景。':'纯白背景，显示歌名与歌手。';
   }
-  for(const box of [lyricsBox,motionBox]){
+  for(const box of boxes){
     box.className='flowlyrics-options';
-    for(const control of box.querySelectorAll('input')){
+    for(const control of box.querySelectorAll('[data-flow]')){
       const key=control.dataset.flow;
-      if(key==='delay')control.value=settings.delay;
-      else control.checked=settings[key];
       control.oninput=()=>{
-        settings[key]=key==='delay'?control.valueAsNumber:control.checked;
+        settings[key]=ranges[key]?control.valueAsNumber:choices[key]?control.value:control.checked;
         persist();describe();
+        if(Object.hasOwn(sceneNames,key))showPoints();
         if(key!=='delay')source=undefined;
         previous=undefined;update();
       };
@@ -1437,14 +1779,28 @@
     .flowlyrics-options output{margin-left:auto;font-variant-numeric:tabular-nums}
     .flowlyrics-options input[type="range"]{width:100%}
     .flowlyrics-options small{display:block;font-size:12px;opacity:.72;line-height:1.6;margin-top:9px}
+    .flowlyrics-options details{border-top:1px solid #ffffff20;padding:10px 0;font-size:13px}
+    .flowlyrics-options summary{cursor:pointer;padding:6px;font-weight:600}
+    .flowlyrics-options :is(button,select,input[type=text]){cursor:pointer;border:1px solid #ffffff24;border-radius:8px;
+      background:#ffffff0b;color:inherit;font:inherit;padding:7px;margin:3px 0;color-scheme:dark;min-width:0}
+    .flowlyrics-options button:hover{background:#e2be8e25}
+    .flowlyrics-options select{margin-left:auto}
+    .flowlyrics-options option{background:#25272b}
+    .flowlyrics-options label:has(output){flex-wrap:wrap}
+    .flowlyrics-options :is(.flow-time,li,details>div){display:flex;gap:6px}
+    .flowlyrics-options :is(.flow-time,li,details>div)>:first-child{flex:1}
+    .flowlyrics-options ol{padding:0;max-height:240px;overflow:auto}
   `;
   function syncConsole(){
     syncExport();
     panel?.classList.toggle('flowlyrics-selected',enabled);
-    for(const [tab,box] of [['lyrics',lyricsBox],['motion',motionBox]]){
+    for(const [tab,box] of [['lyrics',lyricsBox],['motion',motionBox],['interface',appearance],['system',system]]){
       const page=panel?.querySelector('[data-fx-page="'+tab+'"]');
       if(!enabled)box.remove();
-      else if(page&&box.parentNode!==page)page.prepend(box);
+      else if(page&&box.parentNode!==page){
+        if(box===system&&exportBox.parentNode===page)exportBox.after(box);
+        else page.prepend(box);
+      }
     }
   }
   if(panel)new MutationObserver(syncConsole).observe(panel,{childList:true});
@@ -1464,8 +1820,12 @@
     try{
       const title=song.name||song.title||'FlowLyrics';
       const lines=structuredClone((window.lyricsLines||[]).filter(v=>v&&!window.isNoLyricText?.(v.text)));
-      const result=await encodeSong(url,{title,artist:song.artist,lines,offset:timingOffset(),options:{...settings},
-        profile:profiles[quality.selectedIndex],beats:Array.from(playbackBeats()||[],b=>typeof b==='number'?b:b.time)},signal);
+      const result=await encodeSong(url,{title,artist:song.artist,lines,offset:timingOffset(),options:{...settings},points,
+        profile:profiles[quality.selectedIndex],beats:Array.from(playbackBeats()||[],b=>{
+          if(typeof b==='number')return b;
+          const {time,strength,impact,low,body,snap}=b;
+          return {time,strength,impact,low,body,snap};
+        })},signal);
       signal.throwIfAborted();
       if(result.saved){
         status.textContent='已保存 '+(result.size/1e6).toFixed(1)+' MB · 下载 / FlowLyrics / '+result.saved;
@@ -1567,11 +1927,11 @@
     return {target:new media.StreamTarget(stream,{chunked:true,chunkSize:4*1024*1024}),
       file:ext=>new Blob(parts,{type:'video/'+ext})};
   }
-  async function renderNative({title,artist,lines,offset,beats,pcm,port,options},progress){
+  async function renderNative({title,artist,lines,offset,beats,pcm,port,options,points},progress){
     const surface=new OffscreenCanvas(2560,1440),renderer=createRenderer(surface);
     const ctx=surface.getContext('2d');
     const samples=pcm[0].length,frames=Math.ceil(samples/400);
-    const movie=plan(lines,title,artist,samples/48000,options);
+    const movie=schedule(lines,title,artist,samples/48000,options,points,beats);
     renderer.resize(2560,1440);
     function send(data,timeout=120000){
       return new Promise((resolve,reject)=>{
@@ -1632,7 +1992,7 @@
     const mp4=videoCodec==='avc',ext=mp4?'mp4':'webm';
     const surface=newSurface(),renderer=createRenderer(surface);
     renderer.resize(width,height);
-    const movie=plan(lines,title,artist,seconds,task.options);
+    const movie=schedule(lines,title,artist,seconds,task.options,task.points,beats);
     const sink=movieSink(media),target=sink.target;
     const output=new media.Output({target,format:mp4?new media.Mp4OutputFormat({fastStart:false}):new media.WebMOutputFormat()});
     const video=new media.CanvasSource(surface,{codec:videoCodec,bitrate});
@@ -1741,21 +2101,24 @@
     if(!enabled||failed||document.hidden||document.body.matches('.splash-active')){
       visible(false);return;
     }
+    const song=window.playQueue?.[window.currentIdx];
+    if(selectedSong!==song)syncProfile(song);
     if(document.body.matches('.empty-home-active,.home-wallpaper-preview'))return home();
     if(window.shelfPinnedOpen||window.shelfManager?.hasOpenContent?.()){
       visible(false);return;
     }
     const a=window.audio;
     if(!a){visible(false);return;}
-    const song=window.playQueue?.[window.currentIdx];
     if(!song||!(a.currentSrc||a.src||a.srcObject)||a.error){visible(false);return;}
     const lyrics=window.lyricsLines||[];
     const seconds=Number.isFinite(a.duration)?a.duration:0;
     if(source!==lyrics||length!==lyrics.length||track!==song||media!==a||
-        token!==window.trackSwitchToken||duration!==seconds){
+        token!==window.trackSwitchToken||duration!==seconds||score?.beatSource!==playbackBeats()){
       const usable=lyrics.filter(v=>v && !window.isNoLyricText?.(v.text));
       textures.clear();
-      score=plan(usable,song.name||song.title,song.artist,seconds,settings);
+      const beats=playbackBeats();
+      score=schedule(usable,song.name||song.title,song.artist,seconds,{...settings,art:artwork},points,beats);
+      score.beatSource=beats;
       source=lyrics;length=lyrics.length;track=song;media=a;
       token=window.trackSwitchToken;duration=seconds;previous=undefined;
     }
@@ -1767,14 +2130,18 @@
   }
   function update(){
     try{refresh();}catch(error){
-      failed=true;visible(false);console.error('FlowLyrics',error);
+      failed=true;enabled=false;visible(false);syncConsole();syncGrid();console.error('FlowLyrics',error);
+      window.showToast?.('悬浮歌词暂不可用，已恢复原版画面');
     }
   }
-  let pending;
-  function frame(){
+  let pending,lastPaint=-Infinity;
+  function frame(now){
     pending=undefined;
     if(!enabled||failed)return;
-    update();
+    const fps={eco:30,balanced:60,high:120,ultra:60}[settings.performance];
+    if(now-lastPaint>=1000/fps-.8||window.audio?.paused||document.hidden){
+      update();lastPaint=now;
+    }
     if(!failed)pending=requestAnimationFrame(frame);
   }
   syncGrid();visible(false);
