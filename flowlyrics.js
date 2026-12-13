@@ -62,15 +62,16 @@
     return {glyphs:groups.flat(), height:rowSize*1.09*groups.length};
   }
   const defaults={lines:true,depth:true,record:true,scope:true,tide:false,orbit:false,translation:true,delay:100,
-    theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,switchSpeed:100,camera:100,
+    theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,switchSpeed:100,follow:'line',popSpeed:100,camera:100,
     dissolve:100,frequency:24,adaptive:true,grain:100,light:100,performance:'balanced',gpu:false};
   const choices={
+    follow:{line:'整句 · 原版',word:'逐词跟随',char:'逐字跟随'},
     theme:{origin:'初始',paper:'纸白',memory:'回忆',cinema:'胶片',midnight:'午夜',mist:'雾'},
     font:{auto:'场景字体',sans:'黑体',serif:'宋体',mono:'等宽'},
     performance:{eco:'节能 · 1080p30',balanced:'均衡 · 1080p60',high:'高画质 · 1440p120',ultra:'极致 · 2160p60'}
   };
   const ranges={delay:[-1000,1000,50],switchSpeed:[50,200,5],weight:[300,800,100],size:[70,135,5],spacing:[-5,25,1],
-    camera:[0,150,5],dissolve:[0,150,5],frequency:[8,40,2],grain:[0,150,5],light:[0,150,5]};
+    popSpeed:[50,200,5],camera:[0,150,5],dissolve:[0,150,5],frequency:[8,40,2],grain:[0,150,5],light:[0,150,5]};
   const sceneNames={auto:'自动',lines:'线条歌词',depth:'3D 歌词',tide:'归潮',record:'黑胶唱片',scope:'示波器',orbit:'星仪',plain:'纯白',out:'淡出'};
   const versePrints=['tide'],restPrints=['orbit'];
   function sanitize(input){
@@ -227,6 +228,68 @@
       v.motion=modes.camera/100*(1+.65*(v.drive-.5));
     }
   }
+  const words=graphemes?new Intl.Segmenter(undefined,{granularity:'word'}):null;
+  // Group laid-out graphemes, keeping MR's UTF-16 offsets for timed lyrics.
+  function followSteps(v,modes){
+    const steps=[],byWord=modes.follow==='word';
+    const boundaries=new Set();
+    if(byWord){
+      const parts=words?words.segment(v.text):v.text.matchAll(/[a-z0-9']+|[^\s]/gi);
+      for(const part of parts)if(part.isWordLike!==false)boundaries.add(part.index);
+    }
+    let index=0;
+    for(const g of v.main.glyphs){
+      const start=index;index+=g.ch.length;
+      if(!g.ch.trim())continue;
+      const last=steps.at(-1);
+      if(!last||!byWord||boundaries.has(start)||last.y!==g.y){
+        steps.push({start,y:g.y,glyphs:[]});
+      }
+      const step=steps.at(-1);
+      step.end=index;step.glyphs.push(g);
+    }
+    const rate=modes.popSpeed/100;
+    const window=v.span*Math.min(.85,.72/rate);
+    // Split a sung word across its letters, without moving the next word's beat.
+    const anchors=[];
+    for(const word of v.words){
+      const i=steps.findIndex(s=>s.end>word.c0&&s.start<word.c1);
+      if(i<0||i<=anchors.at(-1)?.i)continue;
+      const time=clamp(word.t-v.t,anchors.at(-1)?.time||0,v.span*.98);
+      anchors.push({i,time,d:Math.max(0,Number(word.d)||0)});
+    }
+    if(!anchors.length||anchors[0].i>0)anchors.unshift({i:0,time:0,d:0});
+    for(const [n,a] of anchors.entries()){
+      const next=anchors[n+1],end=next?.i??steps.length;
+      const available=(next?.time??v.span)-a.time;
+      const spread=Math.min(available*.96,a.d?a.d*Math.min(1,1/rate):next?available:window);
+      for(let i=a.i;i<end;i++){
+        const s=steps[i],first=s.glyphs[0],last=s.glyphs.at(-1);
+        s.time=a.time+spread*(i-a.i)/(end-a.i);
+        s.x=(first.x-first.w*first.font/2+last.x+last.w*last.font/2)/2;
+        s.y+=first.font*.55-v.main.height/2;
+        for(const g of s.glyphs){g.onset=s.time;g.pivot=s.x;}
+      }
+    }
+    // Reveal translation in small groups with the same pulses.
+    const sub=v.sub.glyphs;
+    sub.forEach((g,i)=>{g.onset=steps[floor(i*steps.length/sub.length)].time;});
+    return steps;
+  }
+  function followPoint(v,t){
+    const steps=v.steps,age=t-v.t;
+    let x=steps[0].x,y=steps[0].y;
+    // Overlapping eased moves keep rapid syllables and line wraps continuous.
+    for(let i=1;i<steps.length;i++){
+      const a=steps[i-1],b=steps[i],wrap=a.y!==b.y;
+      const width=wrap?.66:clamp((b.time-a.time)*.86,.26,.56);
+      const u=(age-b.time)/width+.42;
+      if(u<=0&&b.time-age>.28)break;
+      const k=smooth(u);
+      x+=(b.x-a.x)*k;y+=(b.y-a.y)*k;
+    }
+    return {x,y};
+  }
   function plan(lines,title,artist,duration,options={},beats=[]) {
     const modes={...defaults,...options};
     const custom={sans:['"Segoe UI","Microsoft YaHei",sans-serif',faces[1]],serif:faces,mono:paperFaces}[modes.font];
@@ -234,6 +297,7 @@
       v.style=custom||style;v.weight=modes.weight;
       v.main=layout(v.text,v.words,v.t,v.span,false,v.style,modes);
       v.sub=layout(v.translation,[],v.t,v.span,true,v.style,modes);
+      if(!v.cover&&modes.follow!=='line')v.steps=followSteps(v,modes);
     }
     const sorted=(lines||[]).filter(v=>v && !v.fallback && Number.isFinite(v.t) &&
       v.t>=0 && typeof v.text==='string' && v.text.trim()).slice().sort((a,b)=>a.t-b.t);
@@ -307,7 +371,8 @@
       v.z=v.memory?500+14*cos(i*1.73):490+65*cos(i*1.73);
       // Scale only the handoff around each cue, never the lyric clock.
       const enter=Math.min(.32,span*.19);
-      const leave=Math.min(v.words.length?1.35:1.85,span*(v.memory?.51:.49));
+      const leave=v.steps?Math.min(.68,span*.26,Math.max(.1,span-v.steps.at(-1).time)):
+        Math.min(v.words.length?1.35:1.85,span*(v.memory?.51:.49));
       const stretch=v.cover?1:Math.min(100/modes.switchSpeed,.86*span/(enter+leave));
       v.arrive=v.t+enter*stretch;
       v.depart=v.t+span-leave*stretch;
@@ -489,6 +554,19 @@
     const motion=mix(score.cues[a].motion,(score.cues[a+1]||score.cues[a]).motion,smooth(k-a));
     p.z-=mix(438+12*motion*cos(u*2.1+t*.32),528,album);
     p.y+=mix(motion*(2.4*sin(t*.42)+3*sin(u*Math.PI*2)),-46,album);
+    if(score.modes.follow!=='line'){
+      // Apply the offset to the camera, so the paper, trails and other lyrics
+      // retain their world positions and parallax when following a word.
+      for(let i=a;i<=Math.min(a+1,score.cues.length-1);i++){
+        const v=score.cues[i];
+        if(!v.steps)continue;
+        const target=followPoint(v,t);
+        const weight=(1-smooth(Math.abs(k-i)))*Math.min(1,v.motion);
+        p.x+=target.x*.74*weight;
+        p.y+=target.y*.7*weight;
+        p.z+=weight*42;
+      }
+    }
     if(solo)p.x+=7*sin(t*.17);
     if(score.duration>0)p.x+=score.cues.at(-1).dir*32*smooth(1-(score.duration-t)/2.2);
     p.roll=0;
@@ -756,8 +834,13 @@
       const distance=lens*plane.unit/zoom+16*glide;
       // A shared lateral arc carries motion through the zoom reversals.
       const arc=(t-start)*.57;
-      const x=slot===4?8*(1-pull):plane.x*.9+v.motion*(9*sin(arc)+dir*(q-.5)*6);
-      const y=slot===4?13*(1-pull):plane.y*.92+v.motion*(5*cos(arc)+(q-.5)*4);
+      let x=slot===4?8*(1-pull):plane.x*.9+v.motion*(9*sin(arc)+dir*(q-.5)*6);
+      let y=slot===4?13*(1-pull):plane.y*.92+v.motion*(5*cos(arc)+(q-.5)*4);
+      if(v.steps){
+        const target=followPoint(v,t);
+        const track=.76*plane.size*Math.min(1,v.motion)*(1-pull);
+        x+=target.x*track;y+=target.y*track;
+      }
       const z=plane.z-distance;
       layers.push({j,slot,x,y,z,lens,distance,zoom:lens*plane.unit/distance,pull,clock,weight});
       focus=Math.max(focus,4*weight*(1-weight));
@@ -1262,7 +1345,8 @@
         let font='';
         for(const glyph of row.glyphs) {
           const d=age-glyph.onset-(sub?.065:0);
-          const a=v.memory?smooth((d*speed+.035)/.105):smooth((d*speed+.18)/Math.min(.42,v.span*.36));
+          const pop=v.steps?clamp(d*(look.popSpeed/100)/.26):0;
+          const a=v.steps?smooth(pop*3.5):v.memory?smooth((d*speed+.035)/.105):smooth((d*speed+.18)/Math.min(.42,v.span*.36));
           if(!a)continue;
           const breathe=glyph.hold>.46?smooth(d/glyph.hold):0;
           paint.globalAlpha=alpha*a*(sub?.88:1);
@@ -1273,10 +1357,20 @@
           if(paint.filter!==filter)paint.filter=filter;
           const y=glyph.y-block/2+glyph.font*.56+(sub?v.main.height+gap:0);
           const x=glyph.x*(1+.018*breathe),baseline=y+2*(1-a)-breathe*.55;
+          const jumping=v.steps&&!sub&&pop<1;
+          if(jumping){
+            const lift=sin(pi*pop)*(1-pop);
+            const size=.76+.24*smooth(pop*2)+.12*lift;
+            const pivot=glyph.pivot??x;
+            paint.save();
+            paint.translate(pivot,y-glyph.font*.32*lift);
+            paint.scale(size,size);paint.translate(-pivot,-y);
+          }
           if(paint===ctx&&!depthBlur&&!defocus&&a===1&&glyph.ch.trim()){
             paint.strokeStyle='#f7f9f5';paint.lineWidth=1.55;paint.strokeText(glyph.ch,x,baseline);
           }
           paint.fillText(glyph.ch,x,baseline);
+          if(jumping)paint.restore();
         }
       }
     }
@@ -1484,6 +1578,13 @@
       ctx.lineCap=ctx.lineJoin='round';ctx.textAlign='center';ctx.textBaseline='middle';
       const beat=danceBeat(beats,raw),pulse=(.5+.5*cos(turn*beat))**4;
       const level=energy(bins),move=look.camera/100;
+      if(name==='tide'&&cue.steps){
+        const target=followPoint(cue,t);
+        const weight=Math.min(1,move)*smooth((t-cue.t)/.36)*smooth((cue.t+cue.span-t)/.4);
+        ctx.translate(-clamp(target.x*.42,-w*.06,w*.06)*weight,-clamp(target.y*.4,-h*.06,h*.06)*weight);
+        const crop=1+.13*Math.min(1,move);
+        ctx.scale(crop,crop);
+      }
       const sky=ctx.createLinearGradient(0,-h/2,0,h/2);
       const palette={tide:['#f2bfad','#fff3d8','#d9aa96'],
         orbit:['#b5b5b9','#fdf6e6','#d6c8bc']}[name];
@@ -1971,13 +2072,17 @@
   const toggle=(key,name)=>`<label><input type="checkbox" data-flow="${key}">${name}</label>`;
   const slider=(key,name)=>`<label>${name}<output></output><input type="range" aria-label="${name}" data-flow="${key}"
     min="${ranges[key][0]}" max="${ranges[key][1]}" step="${ranges[key][2]}"></label>`;
+  const select=(key,name)=>`<label>${name}<select data-flow="${key}">${Object.entries(choices[key])
+    .map(([id,title])=>`<option value="${id}">${title}</option>`).join('')}</select></label>`;
   lyricsBox.innerHTML=`<fieldset><legend>悬浮歌词</legend>
     ${toggle('translation','显示译文')}
     <label>歌词延迟 <output></output><input type="range" aria-label="歌词延迟（毫秒）"
       data-flow="delay" min="-1000" max="1000" step="50"></label>
     <small>叠加到当前歌曲的校准时间，负值表示提前。</small>
-    ${slider('switchSpeed','切词速度')}
-    <small>100% 为原速。调节换句快慢，保留歌词时间戳。</small></fieldset>`;
+    ${slider('switchSpeed','换句速度')}
+    ${select('follow','镜头跟随')}
+    ${slider('popSpeed','切词速度')}
+    <small data-follow-help></small></fieldset>`;
   motionBox.innerHTML=`<fieldset><legend>歌词场景</legend>
     <div>${toggle('lines','线条歌词')}${toggle('depth','3D 歌词')}${toggle('tide','归潮')}</div>
     <small></small></fieldset>
@@ -1985,8 +2090,6 @@
     <div>${toggle('record','黑胶唱片')}${toggle('scope','示波器')}${toggle('orbit','星仪')}</div>
     <small></small></fieldset>`;
   const appearance=document.createElement('section'),system=document.createElement('section');
-  const select=(key,name)=>`<label>${name}<select data-flow="${key}">${Object.entries(choices[key])
-    .map(([id,title])=>`<option value="${id}">${title}</option>`).join('')}</select></label>`;
   lyricsBox.insertAdjacentHTML('beforeend',`<fieldset><legend>文字排版</legend>
     ${select('font','字体')}${slider('weight','字重')}${slider('size','字号')}${slider('spacing','字间距')}${toggle('reveal','逐字浮现')}</fieldset>`);
   motionBox.insertAdjacentHTML('beforeend',`<details><summary>镜头与转场</summary>
@@ -2108,6 +2211,11 @@
       if(value)value.textContent=settings[key]+(key==='frequency'?' 句':key==='weight'?'':'%');
     }
     lyricsBox.querySelector('output').textContent=settings.delay+' ms';
+    const tracking=settings.follow!=='line';
+    lyricsBox.querySelector('[data-flow="popSpeed"]').parentElement.style.display=tracking?'':'none';
+    lyricsBox.querySelector('[data-flow="reveal"]').parentElement.style.display=tracking?'none':'';
+    lyricsBox.querySelector('[data-follow-help]').textContent=tracking?
+      '按字或词弹出，镜头跟随。优先对齐原词时间，普通歌词按句长估算。':'切换到逐字或逐词跟随，可调节切词速度。';
     const [verse,rest]=motionBox.querySelectorAll('small');
     verse.textContent=settings.tide?'归潮 · 暮色海岸，按完整乐句切换。':settings.lines&&settings.depth?'随乐句穿插两种场景。':
       settings.lines?'全程使用双线引导。':settings.depth?'全程使用空间运镜。':'纯白背景，居中显示歌词。';

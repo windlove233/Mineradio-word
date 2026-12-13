@@ -25,6 +25,32 @@ const json=JSON.stringify(config);
 assert.ok(!json.includes(song.localKey));
 assert.deepEqual(preferences(JSON.parse(json)),config);
 const lines=Array.from({length:12},(_,i)=>({t:i*2,text:'Sample '+(i%7)}));
+assert.equal(config.global.follow,'line');
+const timed=[{t:0,text:'I watch the moon',translation:'我注视月亮',words:[
+  {c0:0,c1:1,t:0,d:.9},{c0:2,c1:7,t:1,d:.75},
+  {c0:8,c1:11,t:2,d:.25},{c0:12,c1:16,t:2.5,d:1.4}]}];
+for(const popSpeed of [50,100,200]){
+  const song=plan(timed,'','',4,{follow:'word',popSpeed,reveal:false});
+  const line=song.cues[0];
+  assert.deepEqual(line.steps.map(s=>s.time),[0,1,2,2.5]);
+  assert.ok(line.main.glyphs.slice(2,7).every(g=>g.onset===1));
+  const letters=plan(timed,'','',4,{follow:'char',popSpeed}).cues[0];
+  assert.equal(letters.steps.length,13);
+  assert.ok(letters.main.glyphs[3].onset>1&&letters.main.glyphs[6].onset<2);
+  assert.equal(letters.main.glyphs[12].onset,2.5);
+}
+const graphemeLine=plan([{t:0,text:'风🌙e\u0301 👩‍🚀'}],'','',3,{follow:'char'}).cues[0];
+assert.equal(graphemeLine.steps.length,4);
+const {camera}=require('../flowlyrics.js');
+const shotPlan=plan(timed,'','',4,{follow:'word'});
+const still=plan(timed,'','',4,{follow:'line'});
+assert.ok(camera(shotPlan,.25).x<camera(still,.25).x);
+assert.ok(camera(shotPlan,3).x>camera(still,3).x);
+const seekTo=camera(shotPlan,1.15);
+camera(shotPlan,3.8);
+assert.deepEqual(camera(shotPlan,1.15),seekTo);
+const track3d=plan([...timed,{t:4,text:'下一行'}],'','',7,{follow:'word',lines:false});
+assert.ok(frameShot(track3d,.25,496,310).x<frameShot(track3d,3,496,310).x);
 assert.equal(config.global.switchSpeed,100);
 assert.equal(sanitize({switchSpeed:1}).switchSpeed,50);
 assert.equal(sanitize({switchSpeed:250}).switchSpeed,200);
