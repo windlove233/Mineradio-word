@@ -61,7 +61,7 @@
     });
     return {glyphs:groups.flat(), height:rowSize*1.09*groups.length};
   }
-  const defaults={lines:true,depth:true,record:true,scope:true,translation:true,delay:100,
+  const defaults={lines:true,depth:true,record:true,scope:true,rain:false,tide:false,orbit:false,dunes:false,translation:true,delay:100,
     theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,camera:100,
     dissolve:100,frequency:24,adaptive:true,grain:100,light:100,performance:'balanced',gpu:false};
   const choices={
@@ -71,7 +71,8 @@
   };
   const ranges={delay:[-1000,1000,50],weight:[300,800,100],size:[70,135,5],spacing:[-5,25,1],
     camera:[0,150,5],dissolve:[0,150,5],frequency:[8,40,2],grain:[0,150,5],light:[0,150,5]};
-  const sceneNames={auto:'自动',lines:'线条歌词',depth:'3D 歌词',record:'黑胶唱片',scope:'示波器',plain:'纯白',out:'淡出'};
+  const sceneNames={auto:'自动',lines:'线条歌词',depth:'3D 歌词',rain:'雨笺',tide:'归潮',record:'黑胶唱片',scope:'示波器',orbit:'星仪',dunes:'声丘',plain:'纯白',out:'淡出'};
+  const versePrints=['rain','tide'],restPrints=['orbit','dunes'];
   function sanitize(input){
     const result={...defaults};
     for(const key of Object.keys(defaults)){
@@ -110,18 +111,58 @@
     for(let i=0;i<id.length;i++)hash=BigInt.asUintN(64,(hash^BigInt(id.charCodeAt(i)))*1099511628211n);
     return 's'+hash.toString(16).padStart(16,'0');
   }
+  // Change plates at lyric boundaries. On long breaks keep the same plate
+  // for a whole musical phrase, even after seeking back into it.
+  function plates(score,beats){
+    const m=score.modes,events=[];
+    const verse=versePrints.filter(k=>m[k]),rest=restPrints.filter(k=>m[k]);
+    if(!verse.length&&!rest.length)return events;
+    if(m.lines||m.depth)verse.push('auto');
+    if(!verse.length)verse.push('auto');
+    if(rest.length){
+      if(m.scope)rest.push('scope');
+      if(m.record)rest.push('record');
+    }else rest.push('auto');
+    let page=0,pause=0,change=0,previous;
+    const add=(time,scene)=>{
+      if(events.at(-1)?.scene!==scene)events.push({time,scene});
+    };
+    for(const v of score.cues){
+      if(v.cover){
+        const end=v.t+v.span;
+        add(v.t,rest[pause++%rest.length]);
+        if(rest.length>1){
+          let at=v.t;
+          while(at+14<end){
+            const next=nearestBeat(beats,at+10);
+            at=next>at+8&&next<at+12?next:at+10;
+            add(at,rest[pause++%rest.length]);
+          }
+        }
+      }else if(!previous||previous.cover||v.t>=change){
+        const scene=verse[page++%verse.length];
+        add(previous?v.t:0,scene);
+        change=v.t+(scene==='auto'&&m.depth&&m.lines?24:8);
+      }
+      previous=v;
+    }
+    return events;
+  }
   function schedule(lines,title,artist,duration,options,points=[],beats=[]){
     const saved=new Map(),base=plan(lines,title,artist,duration,options,beats);
-    const list=markers(points).filter(p=>options[p.scene]!==false);
-    if(!list.length)return base;
+    const list=markers(points).filter(p=>base.modes[p.scene]!==false);
+    const automatic=plates(base,beats);
+    if(!list.length&&!automatic.length)return base;
     base.at=time=>{
-      const mark=list.findLast(p=>p.time<=time);
+      let mark=list.findLast(p=>p.time<=time);
+      const auto=automatic.findLast(p=>p.time<=time);
+      if(auto&&(!mark||mark.scene==='auto'))mark={scene:auto.scene,time:Math.max(auto.time,mark?.time||0)};
       const name=mark?.scene;
       if(!name||name==='auto')return {score:base,mark};
       if(name==='out'){
-        const prior=list.findLast(p=>p.time<mark.time&&p.scene!=='out');
-        return {score:prior?base.at(prior.time).score:base,mark};
+        return {...base.at(mark.time-.001),mark};
       }
+      if(versePrints.includes(name)||restPrints.includes(name))return {score:base,mark,plate:name};
       if(!saved.has(name)){
         const instrumental=name==='record'||name==='scope';
         const modes={...options,lines:name==='lines',depth:name==='depth',
@@ -1356,10 +1397,315 @@
       }
       ctx.restore();
     }
+    // Four ink studies. World coordinates and seeded details are functions
+    // of song time only, so scrubbing and offline renders use the same drawing.
+    const turn=2*pi,red='#b54834',slate='#233e48';
+    const fract=n=>n-floor(n);
+    const seed=n=>fract(sin(47.13*n+9.26)*7317.1);
+    const bell=x=>Math.exp(-x*x);
+    function pen(color,a,size){
+      ctx.strokeStyle=color;ctx.lineWidth=size;ctx.globalAlpha=clamp(a);ctx.stroke();
+    }
+    function line(x,y,u,v,color=slate,a=.6,size=.4){
+      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);pen(color,a,size);
+    }
+    function oval(x,y,r,h,color,a=1,size=0,tilt=0){
+      if(r<=0||h<=0)return;
+      ctx.beginPath();ctx.ellipse(x,y,r,h,tilt,0,turn);
+      if(size)pen(color,a,size);
+      else{ctx.fillStyle=color;ctx.globalAlpha=clamp(a);ctx.fill();}
+    }
+    function pool(x,y,r,color,amount){
+      const g=ctx.createRadialGradient(x,y,0,x,y,r);
+      g.addColorStop(0,color);g.addColorStop(1,color+'00');
+      ctx.globalAlpha=clamp(amount);ctx.fillStyle=g;ctx.fillRect(x-r,y-r,r*2,r*2);
+    }
+    function drawPlate(name,cue,t,raw,bins,beats,rate){
+      ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;
+      ctx.drawImage(paper,0,0);
+      const w=width/scale,h=height/scale;
+      ctx.setTransform(scale,0,0,scale,width/2,height/2);
+      ctx.lineCap=ctx.lineJoin='round';ctx.textAlign='center';ctx.textBaseline='middle';
+      const beat=danceBeat(beats,raw),pulse=(.5+.5*cos(turn*beat))**4;
+      const level=energy(bins),move=look.camera/100;
+      const sky=ctx.createLinearGradient(0,-h/2,0,h/2);
+      const palette={rain:['#859ea6','#f7f5ee','#aec3c7'],tide:['#f2bfad','#fff3d8','#d9aa96'],
+        orbit:['#b5b5b9','#fdf6e6','#d6c8bc'],dunes:['#c0c7bf','#fff2dd','#eb9a73']}[name];
+      palette.forEach((c,i)=>sky.addColorStop(i/2,c));
+      ctx.fillStyle=sky;ctx.globalAlpha=.78;ctx.fillRect(-w/2,-h/2,w,h);
+      const art={w,h,time:raw,beat,pulse,level,move};
+      if(name==='rain')rain(art);
+      if(name==='tide')tide(art);
+      if(name==='orbit')orbit(art);
+      if(name==='dunes')dunes(art,bins,rate);
+      // Offset registration specks and paper fibres, fixed on the negative.
+      ctx.globalAlpha=.27*look.grain/100;ctx.globalCompositeOperation='multiply';
+      ctx.drawImage(paper,-w/2,-h/2,w,h);
+      ctx.globalCompositeOperation='source-over';
+      for(let j=0;j<124;j++){
+        const x=(seed(j+89)-.5)*w+move*3*sin(.34*raw+j);
+        const y=(fract(seed(j-12)-raw*(.003+.005*seed(j)))-.5)*h;
+        oval(x,y,.18+seed(j)*.55,.36,j%5?slate:'#fff',(.08+.09*sin(j+raw))*look.grain/100);
+      }
+      if(versePrints.includes(name)&&(!cue.cover||cue.solo)){
+        const age=t-cue.t;
+        const y=name==='rain'?-12:-h*.154;
+        const x=(name==='tide'?-.105*w:0)+move*4*sin(raw*.38);
+        const zoom=Math.min(1.15,w*(name==='tide'?.51:.74)/cue.extent,h*.27/(cue.block+5))*(1-.036*move*cos(raw*.58));
+        ctx.translate(x,y+move*2*sin(raw*.67));ctx.scale(zoom,zoom);
+        const release=1-smooth(1-(cue.span-age)/Math.min(.46,cue.span*.24));
+        ctx.fillStyle=slate;
+        lettering(cue,age,release,0,5);
+      }
+      ctx.restore();
+    }
+    function rain({w,h,time,beat,pulse,move,level}){
+      const water=h*.205,drift=move*9*sin(time*.26);
+      pool(-w*.15,0,185,'#ffffff',.68);
+      // Long falling threads pass behind the words, then break into ripples.
+      for(let j=0;j<38;j++){
+        const k=seed(40+j),x=(seed(j+53)-.5)*(w+42)+drift*(1+k);
+        const end=water+seed(j+211)*h*.29;
+        const period=4+floor(k*4),phase=fract((beat+seed(j+343)*period)/period);
+        const y=mix(-h*.68,end,Math.pow(Math.min(1,phase*1.8),1.45));
+        const opacity=.11+.3*k;
+        const col=j%9===1?red:'#406574';
+        if(y<end){
+          line(x,y-58-114*k,x,y,col,opacity,.22+.33*k);
+          oval(x,y,.36+1.1*k,.9+2.1*k,col,opacity+.16);
+        }
+        const age=phase*1.8-1;
+        if(age>=0){
+          for(let n=0;n<3;n++){
+            const p=age*1.24-n*.14;
+            if(p<0)continue;
+            const r=(14+52*k)*Math.sqrt(p);
+            oval(x,end,r,r*(.13+.09*k),col,opacity*(1-p),.52-.1*n);
+          }
+        }
+      }
+      // Two arcing strings exchange sides. Their bends are anchored at the waterline.
+      for(const side of [-1,1]){
+        const x=side*w*.326+drift;
+        const anchor=x+side*20;
+        const grad=ctx.createLinearGradient(0,water-26,0,water+13);
+        grad.addColorStop(0,slate);grad.addColorStop(1,slate+'00');
+        for(let j=0;j<4;j++){
+          const bend=sin(time*.74+side+j*.19)*27;
+          const foot=x+side*(20+j*3);
+          ctx.beginPath();ctx.moveTo(x+side*(36-j*7),-h*.56);
+          ctx.bezierCurveTo(x+bend-69*side,-h*.21,x-bend+42*side,10,foot,water+12);
+          pen(grad,j===0?.76:.28,j===0?.85:.36);
+        }
+        for(let j=0;j<3;j++){
+          const p=fract(beat/6+side*.13+j/3);
+          oval(anchor,water+12,53*p,8.5*p,slate,.35*(1-p),.42);
+        }
+      }
+      const x=.224*w+drift,y=water+20;
+      const p=fract(beat/4),drop=y-(1-p*p)*(.59*h);
+      line(x,drop-40,x,drop,red,.72,.61);
+      pool(x,drop,18,'#f58d69',.32);
+      oval(x,drop,2.25,3.85,red,.94);oval(x-.7,drop-.9,.58,1.2,'#fff',.89);
+      for(let n=0;n<6;n++){
+        const q=(n+p)*.166,r=116*Math.sqrt(q);
+        oval(x,y,r,r*.19,red,(1-q)*.74,.28+(1-q)*.48);
+      }
+      for(let j=0;j<15;j++){
+        const y1=y+2+j*2.8;
+        const cx=x+sin(time*3.1+j*7)*j*.46;
+        const r=(1+level+pulse*.7)*(2+sin(j*23+time)*1.6);
+        line(cx-r,y1,cx+r,y1,red,.62-j*.036,.54);
+      }
+      pool(0,-13,Math.min(w*.42,136),'#fffdf6',.86);
+    }
+    function tide({w,h,time,beat,move,level}){
+      const horizon=.102*h,xSun=w*.232+move*7*sin(time*.28),ySun=horizon-44-6*sin(time*.31);
+      pool(xSun,ySun,118,'#ffaf75',.74);
+      oval(xSun,ySun,36,36,'#d65b40',.94);
+      for(let i=0;i<6;i++){
+        const y=ySun+8+i*4;
+        const x=xSun+19*sin(time*.4+i);
+        line(x-44,y,x+25,y,'#fff2db',.4,.55+.3*i);
+      }
+      for(let j=0;j<4;j++){
+        const side=j%2?1:-1;
+        ctx.beginPath();ctx.moveTo(-w*.55,horizon);
+        for(let i=0;i<=240;i++){
+          const u=i/240-.5,x=u*w*1.1;
+          const p=x+move*(10+j*4)*sin(time*.21+j*.8);
+          const ridge=(.52+.48*sin(p*.041+3*j))*9+4*sin(.13*p+j)+1.8*sin(.28*p)+.68*cos(.83*p);
+          const v=clamp(u*side+.28);
+          const y=horizon-v*v*(65+j*11)-v*ridge+2*j;
+          ctx.lineTo(x,y);
+        }
+        ctx.lineTo(w*.55,horizon+9);ctx.lineTo(-w*.55,horizon+9);ctx.closePath();
+        ctx.globalAlpha=.64;ctx.fillStyle=['#c79c91','#b39289','#7b8581','#506668'][j];ctx.fill();
+      }
+      ctx.globalAlpha=1;ctx.fillStyle='#f3e3cb';ctx.fillRect(-w/2,horizon,w,h*.5);
+      for(let j=0;j<49;j++){
+        const d=fract(j/49+time*.022),y=horizon+d*d*h*.48;
+        ctx.beginPath();
+        for(let i=0;i<=142;i++){
+          const u=i/142-.5,x=u*w*1.08;
+          const wind=sin(.039*x+time*1.3-d*8)+.4*sin(.104*x-time+d*18);
+          ctx.lineTo(x,y+(1.1+7*d*d)*wind+1.6*d*sin(beat*pi/2+x*.02));
+        }
+        pen(j%6?'#395960':'#bb5338',(.14+.55*d)*(1-smooth((d-.9)*10))*smooth(d*16),.29+.66*d);
+        const r=(1-d)*30*seed(j+50)+2;
+        const x=xSun+sin(120*j+time)*(d*16+5);
+        line(x-r,y,x+r,y,'#fffcdd',.94*smooth(d*16)*(1-smooth((d-.88)*8)),1+level);
+      }
+      // Fine strokes of the flock separate in depth on the slow pan.
+      for(let j=0;j<6;j++){
+        const x=w*(fract(.5+time*.023-.033*j)-.5)*1.35;
+        const y=-h*.286-8*sin(time*.8+j*.39)+12*sin(j*4);
+        const r=3.3+seed(j)*3,a=sin(time*4.3+.85*j)*.54;
+        ctx.beginPath();ctx.moveTo(x-r,y-r*a);
+        ctx.quadraticCurveTo(x-r*.28,y-2,x,y+1);
+        ctx.quadraticCurveTo(x+r*.36,y-2,x+r,y-r*a);
+        pen(slate,.85,.72);
+      }
+    }
+    function orbit({w,h,time,beat,pulse,level,move}){
+      const ox=move*10*sin(time*.41),oy=move*6*cos(time*.47);
+      ctx.save();ctx.translate(ox,oy);
+      const k=1+move*.052*sin(time*.39);
+      ctx.scale(k,k);
+      const radius=42;
+      pool(0,0,145,'#fffdf2',.97);
+      // Etched dial with an interrupted outer circle and a moving index.
+      for(let i=0;i<144;i++){
+        const a=i*turn/144+time*.038,r=108;
+        const long=i%12===0,size=long?7:i%3===0?3.4:1.4;
+        line(r*cos(a),r*sin(a),(r+size)*cos(a),(r+size)*sin(a),long?red:slate,long?.72:.34,long?.64:.35);
+      }
+      for(let j=0;j<42;j++){
+        const x=(seed(j)-.5)*w*1.13,y=(seed(j+145)-.5)*h;
+        if(Math.hypot(x,y)<118)continue;
+        const r=.8+1.25*(1+sin(j+beat*.8));
+        line(x-r,y,x+r,y,slate,.66,.42);line(x,y-r,x,y+r,slate,.66,.42);
+      }
+      for(let j=0;j<3;j++){
+        const r=96+j*6+level*2;
+        ctx.beginPath();ctx.arc(0,0,r,1.4*j+time*.11,1.4*j+time*.11+pi*1.43);
+        pen(j===1?red:slate,.56,j===1?.6:.31);
+      }
+      // Draw each tilted orbit twice. The moon occludes its far half.
+      for(let pass=0;pass<2;pass++){
+        if(pass===1){
+          const shift=radius*(.85+.74*sin(time*.83));
+          oval(0,0,radius+5,radius+5,red,.58,.51);
+          oval(0,0,radius,radius,'#273d43');
+          ctx.save();ctx.clip();
+          oval(shift-7,-4,radius,radius,'#f1ae78');
+          oval(shift,-4,radius,radius,'#fff2ca');
+          for(let j=-56;j<59;j++){
+            const x=j*1.15;
+            line(x-32,-49,x+32,49,slate,.09+seed(j+50)*.22,.27);
+          }
+          for(let j=0;j<100;j++){
+            const x=(seed(j)-.5)*88,y=(seed(j+133)-.5)*88,r=.2+seed(6*j)*1.35;
+            oval(x,y,r,r,'#fffdea',seed(j+3)*.25);
+          }
+          ctx.restore();
+        }
+        for(let j=0;j<4;j++){
+          const a=[-.38,.28,1.14,-.95][j]+.15*sin(time*.41+j);
+          const r=[w*.73,169,86,74][j],b=[24,36,57,33][j]+7*sin(time*.66+j);
+          const color=j===1?red:slate;
+          ctx.save();ctx.rotate(a);
+          const phase=turn*fract((j===1?1:-1)*beat/[12,8,16,24][j]+.27*j);
+          ctx.beginPath();ctx.ellipse(0,0,r,b,0,pass?0:pi,pass?pi:turn);
+          pen(color,j===3?.36:.83,j===1?.94:.58);
+          if((phase<pi)===!!pass){
+            const x=r*cos(phase),y=b*sin(phase),d=(j===1?4.8:2.8)+sin(phase)+pulse*.58;
+            for(let i=1;i<=14;i++){
+              const p=phase+(j===1?-1:1)*i*.024;
+              oval(r*cos(p),b*sin(p),.78,.78,color,.68*(1-i/15));
+            }
+            oval(x,y,d+1,d+1,'#fff5e6');
+            oval(x,y,d,d,color);
+            if(j===1){
+              const u=fract(beat/2);
+              oval(x,y,d+22*u,d+22*u,red,.87*(1-u),.63);
+            }
+          }
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    }
+    function dunes({w,h,time,beat,pulse,move},bins,rate){
+      const levels=scopeBands(bins,rate).map((band,j)=>{
+        let sum=0;for(const v of band)sum+=v*v;
+        return band.length?Math.tanh(Math.sqrt(sum/band.length)/[25,15,8][j]):0;
+      });
+      const yaw=sin(time*.32)*move,wind=beat*.37;
+      // A single red kite pulls its string over the rolling contour lines.
+      const x=w*(.16+.10*sin(time*.64)),y=-h*(.303+.042*cos(time*.89));
+      pool(x,y,88,'#fff8d9',.93);
+      for(let j=0;j<3;j++){
+        const p=fract((beat+j*4)/12),r=12+60*p;
+        oval(x,y,r,r,'#c97b55',.55*(1-p),.44);
+      }
+      ctx.beginPath();ctx.moveTo(-w*.56,h*.27);
+      ctx.bezierCurveTo(-w*.22,-h*.41+38*yaw,x-40,y+116,x,y);
+      pen(red,.88,.8);
+      ctx.save();ctx.translate(x,y);ctx.rotate(.35*sin(time*1.3)+.39);
+      const r=10+pulse*1.3;
+      for(const side of [-1,1]){
+        ctx.beginPath();ctx.moveTo(0,-r);ctx.lineTo(r*.76*side,-r*.12);ctx.lineTo(0,r*1.62);
+        ctx.closePath();ctx.globalAlpha=.98;ctx.fillStyle=side<0?'#9f3928':'#e07347';ctx.fill();
+      }
+      ctx.restore();
+      // Sample the same height field along perspective depth slices.
+      // Low, middle and high voices displace separate moving ridgelines.
+      // Keep the nearest skyline per sample. Only fill the two silhouettes,
+      // rather than painting the whole foreground once for every contour.
+      const count=60,segments=196,edge=new Float32Array(segments+1).fill(h);
+      const paths=[],step=w*1.06/segments,left=-w*.53;
+      let front;
+      for(let j=count-1;j>=0;j--){
+        const depth=j/(count-1);
+        const d=1/(2.55-depth*1.65),z=depth*7.9-wind;
+        const row=h*(-.027+.82*(d-.39));
+        const path=new Path2D();
+        const low=50+6*cos(beat*pi/2)+1.3*levels[0],mid=32+4*sin(beat*pi/2)+levels[1],high=16+3*cos(beat*pi);
+        const dx=.96+.41*sin(z*.97),dy=-1.28-.29*cos(z*1.51),dz=-.47*sin(z*1.24);
+        let lastGap=-1,lastY=0;
+        for(let i=0;i<=segments;i++){
+          const u=i/segments-.5;
+          const x=left+i*step,v=u*3.1/d+yaw*.47;
+          const amplitude=bell((v+dx)/.65)*low+bell((v+dy)/.48)*mid+bell((v+dz)/.32)*high;
+          const height=amplitude*(.84+.24*sin(z+v*2))
+            +10*sin(3*v+z*1.15)+3.4*sin(7*v+z*1.73)+1.48*sin(v*15-z*2);
+          const y=row-height*d*1.36,gap=edge[i]-y;
+          if(i&&(lastGap>0)!==(gap>0)){
+            const f=lastGap/(lastGap-gap);
+            const at=x-step+step*f,cut=mix(lastY,y,f);
+            if(gap>0)path.moveTo(at,cut);else path.lineTo(at,cut);
+          }
+          if(gap>0){path.lineTo(x,y);edge[i]=y;}
+          lastGap=gap;lastY=y;
+        }
+        if(j===Math.ceil((count-1)*.38))front=edge.slice();
+        paths[j]={path,alpha:(.31+.64*depth)*smooth(depth*13),width:.33+d*.41+.24*levels[j%3]};
+      }
+      for(const ridge of [edge,front]){
+        ctx.beginPath();
+        ridge.forEach((y,i)=>ctx.lineTo(left+i*step,y));
+        ctx.lineTo(w*.54,h);ctx.lineTo(-w*.54,h);
+        ctx.globalAlpha=1;ctx.fillStyle=ridge===edge?'#eee4d2':'#f5e8d3';ctx.fill();
+      }
+      paths.forEach(({path,alpha,width},j)=>{
+        ctx.globalAlpha=alpha;ctx.lineWidth=width;ctx.strokeStyle=j%13===5?red:slate;ctx.stroke(path);
+      });
+    }
     let dissolveLayer;
     function draw(base,t,bins,rawTime,beats=playbackBeats(),rate=window.analyser?.context?.sampleRate||48000) {
       const selected=base.at?.(rawTime)||{score:base};
-      const mark=selected.mark,span=.44*base.modes.dissolve/100;
+      const mark=selected.mark,span=(selected.plate?1.04:.44)*base.modes.dissolve/100;
       const overlap=mark?.time>0&&mark.scene!=='out'&&rawTime-mark.time<span;
       if(overlap){
         paint(base.at(mark.time-.001),t,bins,rawTime,beats,rate);
@@ -1375,12 +1721,13 @@
         ctx.drawImage(dissolveLayer,0,0);ctx.restore();
       }
     }
-    function paint({score,mark},t,bins,rawTime,beats,rate){
+    function paint({score,mark,plate},t,bins,rawTime,beats,rate){
       look=score.modes;
-      render(score,t,bins,rawTime,beats,rate);
       const cue=score.cues.findLast(v=>v.t<=t)||score.cues[0];
+      if(plate)drawPlate(plate,cue,t,rawTime,bins,beats,rate);
+      else render(score,t,bins,rawTime,beats,rate);
       ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;
-      if(!cue.plain){
+      if(plate||!cue.plain){
         grade(rawTime);
         fadeOut(score,rawTime);
       }
@@ -1681,10 +2028,10 @@
       data-flow="delay" min="-1000" max="1000" step="50"></label>
     <small>叠加到当前歌曲的校准时间，负值表示提前。</small></fieldset>`;
   motionBox.innerHTML=`<fieldset><legend>歌词场景</legend>
-    <div>${toggle('lines','线条歌词')}${toggle('depth','3D 歌词')}</div>
+    <div>${toggle('lines','线条歌词')}${toggle('depth','3D 歌词')}${toggle('rain','雨笺')}${toggle('tide','归潮')}</div>
     <small></small></fieldset>
     <fieldset><legend>间奏场景</legend>
-    <div>${toggle('record','黑胶唱片')}${toggle('scope','示波器')}</div>
+    <div>${toggle('record','黑胶唱片')}${toggle('scope','示波器')}${toggle('orbit','星仪')}${toggle('dunes','声丘')}</div>
     <small></small></fieldset>`;
   const appearance=document.createElement('section'),system=document.createElement('section');
   const slider=(key,name)=>`<label>${name}<output></output><input type="range" aria-label="${name}" data-flow="${key}"
@@ -1813,9 +2160,9 @@
     }
     lyricsBox.querySelector('output').textContent=settings.delay+' ms';
     const [verse,rest]=motionBox.querySelectorAll('small');
-    verse.textContent=settings.lines&&settings.depth?'随乐句穿插两种场景。':
+    verse.textContent=settings.rain||settings.tide?'雨笺 · 雨滴入水　归潮 · 暮色海岸':settings.lines&&settings.depth?'随乐句穿插两种场景。':
       settings.lines?'全程使用双线引导。':settings.depth?'全程使用空间运镜。':'纯白背景，居中显示歌词。';
-    rest.textContent=settings.record&&settings.scope?'前奏和尾奏用唱片，长间奏和纯音乐用示波器。':
+    rest.textContent=settings.orbit||settings.dunes?'星仪 · 环绕月相　声丘 · 三频山脊':settings.record&&settings.scope?'前奏和尾奏用唱片，长间奏和纯音乐用示波器。':
       settings.record||settings.scope?'前奏、间奏、尾奏及纯音乐均使用所选场景。':'纯白背景，显示歌名与歌手。';
   }
   for(const box of boxes){

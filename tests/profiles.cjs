@@ -25,6 +25,28 @@ const json=JSON.stringify(config);
 assert.ok(!json.includes(song.localKey));
 assert.deepEqual(preferences(JSON.parse(json)),config);
 const lines=Array.from({length:12},(_,i)=>({t:i*2,text:'Sample '+(i%7)}));
+const quartet=['rain','tide','orbit','dunes'];
+for(const name of quartet)assert.equal(config.global[name],false);
+for(let mask=0;mask<256;mask++){
+  const flags=Object.fromEntries(['lines','depth','record','scope',...quartet].map((k,i)=>[k,!!(mask&(1<<i))]));
+  const scored=schedule(lines,'','',24,flags);
+  const solo=schedule([],'','',65,flags);
+  for(const [score,names] of [[scored,['rain','tide']],[solo,['orbit','dunes']]]){
+    const shown=new Set();
+    for(let t=0;t<score.duration;t++){
+      const current=score.at?.(t);
+      if(current?.plate)shown.add(current.plate);
+      if(current?.mark?.scene&&current.mark.scene!=='auto')assert.equal(flags[current.mark.scene],true);
+    }
+    assert.deepEqual(shown,new Set(names.filter(k=>flags[k])));
+  }
+}
+const ink=schedule(lines,'','',24,{rain:true,tide:true,orbit:true},[
+  {scene:'orbit',time:2},{scene:'dunes',time:4},{scene:'auto',time:9},{scene:'out',time:10}]);
+assert.equal(ink.at(5).plate,'orbit');
+assert.equal(ink.at(9).plate,'tide');
+assert.equal(ink.at(11).plate,'tide');
+assert.equal(ink.at(.7).plate,'rain');
 const songScore=schedule(lines,'Song','Artist',24,sanitize({}),points);
 assert.equal(songScore.at(1).score,songScore);
 assert.equal(songScore.at(10).score.frames[0].start,0);

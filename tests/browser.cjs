@@ -44,7 +44,9 @@ function finish(code){
  if(proc && proc.exitCode===null)proc.kill();process.exitCode=code;
 }
 server.listen(0,'127.0.0.1',()=>{
- proc=spawn(process.argv[2],['--headless','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required',
+ // Pixel-exact seek checks read back the entire stage many times. Pin Canvas2D
+ // to one backend so Chromium cannot change rounding midway through the test.
+ proc=spawn(process.argv[2],['--headless','--disable-accelerated-2d-canvas','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required',
  '--mute-audio','--window-size='+(process.argv[4]||'1280,800'),'--user-data-dir='+path.resolve('.lab/test-profile'),
  'http://127.0.0.1:'+server.address().port],{windowsHide:true,stdio:['ignore','ignore','pipe']});
  proc.once('exit',(code)=>{if(!server.listening)return;console.log('browser exit',code);finish(1)});

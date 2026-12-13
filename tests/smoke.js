@@ -170,6 +170,18 @@
    report.record=stage.toDataURL();
    check(report.record!==empty,'scope animates without lyrics');
    audio.currentTime=2;await tick();
+   if(stage.toDataURL()!==empty){
+     const img=new Image();img.src=empty;await img.decode();
+     const reference=document.createElement('canvas');reference.width=stage.width;reference.height=stage.height;
+     const ctx=reference.getContext('2d');ctx.drawImage(img,0,0);
+     const left=ctx.getImageData(0,0,stage.width,stage.height).data;
+     const right=stage.getContext('2d').getImageData(0,0,stage.width,stage.height).data;
+     let max=0,count=0,sum=0;
+     for(let i=0;i<left.length;i++){
+       const d=Math.abs(left[i]-right[i]);if(d)count++;max=Math.max(max,d);sum+=d;
+     }
+     report.scopeDiff={max,count,mean:sum/left.length,time:audio.currentTime,paused:audio.paused};
+   }
    check(stage.toDataURL()===empty,'scope returns after seek');
    document.getElementById('custom-lyric-input').value='[00:01.00]风吹向远方\n[00:06.00]灯火渐亮';
    saveCustomLyricForCurrent();await tick();
@@ -226,6 +238,23 @@
    check(option('theme').value==='midnight'&&el('flow-remember').checked,'song preferences restored');
    el('flow-remember').click();
    const timeline=el('flowlyrics-motion');
+   const framesSeen=new Set();
+   for(const key of ['rain','tide','orbit','dunes']){
+     check(!option(key).checked,key+' off on upgrade');
+     option(key).click();
+     timeline.querySelector('.flow-time input').value='0:00';
+     timeline.querySelector('.flow-time select').value=key;
+     timeline.querySelectorAll('.flow-time button')[1].click();await tick();
+     const still=stage.toDataURL();
+     audio.currentTime=2.7;await tick();
+     check(!stage.hidden&&stage.toDataURL()!==still,key+' moves');
+     audio.currentTime=1.5;await tick();
+     check(!framesSeen.has(still)&&stage.toDataURL()===still,key+' deterministic on seek');
+     framesSeen.add(still);
+     timeline.querySelector('li button:last-child').click();
+     option(key).click();await tick();
+     check(stage.toDataURL()===beforeStyle,key+' restores original scene');
+   }
    timeline.querySelector('.flow-time input').value='0:01';
    timeline.querySelector('.flow-time select').value='plain';
    timeline.querySelectorAll('.flow-time button')[1].click();await tick();
