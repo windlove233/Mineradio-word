@@ -1,6 +1,8 @@
-# FlowLyrics 1.0 · Mineradio 悬浮歌词
+# FlowLyrics 1.1 · Mineradio 悬浮歌词
 
 FlowLyrics 是为 Windows 版 [Mineradio](https://github.com/XxHuberrr/Mineradio-paused) 2.2.0 制作的非官方悬浮歌词扩展。播放歌曲时自动编排画面，切换歌曲后重新生成。当前版本面向主播放窗口。
+
+[下载 FlowLyrics 1.1.0 安装包](https://github.com/windlove233/Mineradio-word/releases/download/v1.1.0/FlowLyrics-1.1.0.zip) · [查看更新说明](https://github.com/windlove233/Mineradio-word/releases/tag/v1.1.0)
 
 ## 使用
 
