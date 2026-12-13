@@ -430,7 +430,22 @@
         if(chapter==null){i++;continue;}
         let end=i+1;
         while(end<count&&cues[end].phrase?.chapter===chapter)end++;
-        addFrame(cues.slice(i,end));
+        const group=cues.slice(i,end);
+        addFrame(group);
+        // Reuse the measured planes of the unsplit lyrics. A word is a camera
+        // stop in the close-up, but never consumes a slot in the wide shot.
+        const phrases=[...new Set(group.map(v=>v.phrase))].slice(-5);
+        const last=phrases.at(-1),units=group.filter(v=>v.phrase===last);
+        let index=0,offset=0;
+        for(const g of last.main.glyphs){
+          while(index+1<units.length&&offset>=units[index].end)index++;
+          const unit=units[index];
+          g.onset=unit.t-last.t+unit.onset;
+          g.fade=Math.min(unit.span*.74,(last.span-g.onset)*.8);
+          offset+=g.ch.length;
+        }
+        last.overview=true;
+        frames.at(-1).overview={group:phrases,start:phrases[0].t,end:last.t+last.span,wide:true};
         i=end;
       }
     }
@@ -826,16 +841,22 @@
     const enter=start===0?1:smooth((t-start+.68)/.66);
     const exit=last===score.cues.at(-1)?0:smooth(1-(end-t)/Math.min(.68,last.span*.26));
     const opacity=locked?1:enter*(1-exit);
+    const finalLine=scene.overview?.group.at(-1);
+    const resolve=finalLine?smooth((t-finalLine.t)/Math.min(.85,finalLine.span*.42)):0;
+    if(resolve===1){
+      const wide=frameShot(score,t,w,h,beats,offset,scene.overview);
+      return {...wide,opacity,resolve};
+    }
     // Keep both cameras travelling throughout the overlap.
     const layers=[];
     let focus=0;
-    for(let j=0;j<group.length;j++){
-      const v=group[j],slot=slotFor(j,group.length);
-      const beat=v.unit?v.t:nearestBeat(beats,v.t,offset);
+    for(let j=scene.wide?group.length-1:0;j<group.length;j++){
+      const v=group[j],slot=v.plane.slot;
+      const beat=v.unit||scene.wide?v.t:nearestBeat(beats,v.t,offset);
       const next=group[j+1]?(v.unit?group[j+1].t:nearestBeat(beats,group[j+1].t,offset)):end;
       const ramp=(at,span)=>v.unit?smooth((t-at)/Math.min(.46,span*.86)+.45):
         smooth(((t-at)*(score.modes.switchSpeed/100)+.47)/.72);
-      const weight=(j?ramp(beat,Math.min(v.span,group[j-1].span)):1)*
+      const weight=scene.wide?1:(j?ramp(beat,Math.min(v.span,group[j-1].span)):1)*
         (j===group.length-1?1:1-ramp(next,Math.min(v.span,group[j+1].span)));
       if(weight<=0)continue;
       const clock=t;
@@ -869,8 +890,14 @@
       layers.push({j,slot,x,y,z,lens,distance,zoom:lens*plane.unit/distance,pull,clock,weight});
       focus=Math.max(focus,4*weight*(1-weight));
     }
+    if(resolve>0){
+      const wide=frameShot(score,t,w,h,beats,offset,scene.overview);
+      for(const layer of layers)layer.weight*=1-resolve;
+      layers.push({...wide.layers[0],group:wide.group,weight:resolve});
+      focus*=1-resolve;
+    }
     const center=key=>layers.reduce((n,a)=>n+a[key]*a.weight,0);
-    return {group,layers,time:t,x:center('x'),y:center('y'),zoom:center('zoom'),pull:center('pull'),opacity,focus};
+    return {group,layers,time:t,x:center('x'),y:center('y'),zoom:center('zoom'),pull:center('pull'),opacity,focus,resolve};
   }
   function projectPlane(cam,plane){
     const depth=plane.z-cam.z;
@@ -1385,32 +1412,23 @@
         let font='';
         for(const glyph of row.glyphs) {
           const d=age-glyph.onset-(sub?.065:0);
-          const pop=v.unit?clamp(d/Math.min(.22*100/look.popSpeed,v.span*.72)):0;
-          const a=v.unit?smooth(pop*3.5):v.memory?smooth((d*speed+.035)/.105):smooth((d*speed+.18)/Math.min(.42,v.span*.36));
+          const soft=v.unit||v.overview;
+          const a=soft?smooth(d/Math.max(.001,Math.min(.31*100/look.popSpeed,glyph.fade??v.span*.74))):
+            v.memory?smooth((d*speed+.035)/.105):smooth((d*speed+.18)/Math.min(.42,v.span*.36));
           if(!a)continue;
-          const breathe=glyph.hold>.46?smooth(d/glyph.hold):0;
+          const breathe=!soft&&glyph.hold>.46?smooth(d/glyph.hold):0;
           paint.globalAlpha=alpha*a*(sub?.88:1);
           const face=v.weight+' '+glyph.font+'px '+v.style[+sub];
           if(font!==face)paint.font=font=face;
-          const blur=scale*(depthBlur+(v.memory?0:defocus*1.65+(1-a)*1.45));
+          const blur=scale*(depthBlur+(soft?defocus*1.65+(1-a)*1.75:v.memory?0:defocus*1.65+(1-a)*1.45));
           const filter=blur>.45?'blur('+Math.round(blur*2)/2+'px)':'none';
           if(paint.filter!==filter)paint.filter=filter;
           const y=glyph.y-block/2+glyph.font*.56+(sub?v.main.height+gap:0);
-          const x=glyph.x*(1+.018*breathe),baseline=y+2*(1-a)-breathe*.55;
-          const jumping=v.unit&&pop<1;
-          if(jumping){
-            const lift=sin(pi*pop)*(1-pop);
-            const size=.76+.24*smooth(pop*2)+.12*lift;
-            const pivot=0;
-            paint.save();
-            paint.translate(pivot,y-glyph.font*.32*lift);
-            paint.scale(size,size);paint.translate(-pivot,-y);
-          }
-          if(paint===ctx&&!depthBlur&&!defocus&&a===1&&glyph.ch.trim()){
+          const x=glyph.x*(1+.018*breathe),baseline=soft?y:y+2*(1-a)-breathe*.55;
+          if(paint===ctx&&!depthBlur&&!defocus&&(soft||a===1)&&glyph.ch.trim()){
             paint.strokeStyle='#f7f9f5';paint.lineWidth=1.55;paint.strokeText(glyph.ch,x,baseline);
           }
           paint.fillText(glyph.ch,x,baseline);
-          if(jumping)paint.restore();
         }
       }
     }
@@ -1453,7 +1471,7 @@
     }
     function drawFrame(shot){
       for(const camera of shot.layers){
-        const {group}=shot;
+        const group=camera.group||shot.group;
         const objects=[];
         for(let j=Math.max(0,camera.j-7);j<=camera.j;j++){
           const v=group[j],p=projectPlane(camera,v.plane);
@@ -1796,10 +1814,12 @@
     }
     function paint({score,mark,plate,frame,part},t,bins,rawTime,beats,rate){
       look=score.modes;
+      let caption=1;
       const cue=score.cues.findLast(v=>v.t<=t)||score.cues[0];
       if(plate)drawPlate(plate,cue,t,rawTime,bins,beats,rate,score);
       else if(frame){
         const shot=frameShot(score,t,width/scale,height/scale,beats,t-rawTime,frame);
+        caption=1-shot.resolve;
         ctx.save();ctx.setTransform(1,0,0,1,0,0);
         framePaper(shot,t);
         ctx.setTransform(scale,0,0,scale,width/2,height*.485);
@@ -1813,7 +1833,7 @@
         ctx.save();ctx.setTransform(scale,0,0,scale,width/2,height*.84);
         const fit=Math.min(1,width/scale*.78/v.extent);
         ctx.scale(fit,fit);ctx.textAlign='center';ctx.textBaseline='middle';
-        ctx.globalAlpha=.78*smooth(age/.24)*smooth((v.span-age)/.26);
+        ctx.globalAlpha=caption*.78*smooth(age/.24)*smooth((v.span-age)/.26);
         ctx.fillStyle=ink;ctx.strokeStyle='#fff9ed';ctx.lineWidth=1.8;
         for(const g of v.sub.glyphs){
           ctx.font=v.weight+' '+g.font+'px '+v.style[1];

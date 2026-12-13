@@ -52,6 +52,34 @@ camera(shotPlan,3.8);
 assert.deepEqual(camera(shotPlan,1.15),seekTo);
 const track3d=plan([...timed,{t:4,text:'下一行'}],'','',7,{follow:'word',lines:false});
 assert.deepEqual(track3d.frames[0].group.slice(0,4).map(v=>v.text),['I','watch','the','moon']);
+// The five slots are counted in source lines even when the close-up has
+// dozens of stops. Verify the projected composition and seek into its dissolve.
+for(const follow of ['word','char'])for(const count of [1,3,5,8]){
+  const rows=Array.from({length:count},(_,i)=>({t:3*i,
+    text:i===count-1?'And I watch as things play out like':i+' 风吹过长街，灯火慢慢亮起',
+    translation:'Translation number '+i}));
+  const end=count*3;
+  const song=plan(rows,'','',end,{follow,lines:false});
+  const frame=song.frames[0],at=t=>frameShot(song,t,496,310,[],0,frame);
+  const mid=at(end-2.6);
+  assert.ok(mid.resolve>0&&mid.resolve<1);
+  const wide=at(end-.24);
+  assert.equal(wide.resolve,1);
+  assert.deepEqual(wide.group.map(v=>[v.text,v.translation]),rows.slice(-5).map(v=>[v.text,v.translation]));
+  assert.equal(new Set(wide.group.map(v=>v.plane.slot)).size,Math.min(5,count));
+  const last=wide.group.at(-1);
+  assert.equal(last.main.glyphs.map(g=>g.ch).join(''),last.text);
+  assert.ok(last.main.glyphs.every(g=>g.onset+g.fade<=last.span));
+  for(const v of wide.group){
+    const p=require('../flowlyrics.js').projectPlane(wide.layers[0],v.plane);
+    assert.ok(p.visibility===1&&p.blur<1e-6);
+    assert.ok(Math.abs(p.x)+p.size*v.extent/2<248);
+    assert.ok(Math.abs(p.y)+p.size*v.block/2<149);
+  }
+  assert.deepEqual(at(end-2.6),mid);
+  assert.deepEqual(plan(rows,'','',end,{follow,lines:false,translation:false}).frames[0].overview.group.map(v=>v.translation),
+    rows.slice(-5).map(()=>''));
+}
 const roll=plan(lines,'','',24,{follow:'char'});
 assert.deepEqual(roll.frames.map(f=>[f.start,f.end]),plan(lines,'','',24).frames.map(f=>[f.start,f.end]));
 for(const f of roll.frames){
