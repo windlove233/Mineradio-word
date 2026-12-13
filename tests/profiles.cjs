@@ -31,26 +31,37 @@ const timed=[{t:0,text:'I watch the moon',translation:'我注视月亮',words:[
   {c0:8,c1:11,t:2,d:.25},{c0:12,c1:16,t:2.5,d:1.4}]}];
 for(const popSpeed of [50,100,200]){
   const song=plan(timed,'','',4,{follow:'word',popSpeed,reveal:false});
-  const line=song.cues[0];
-  assert.deepEqual(line.steps.map(s=>s.time),[0,1,2,2.5]);
-  assert.ok(line.main.glyphs.slice(2,7).every(g=>g.onset===1));
-  const letters=plan(timed,'','',4,{follow:'char',popSpeed}).cues[0];
-  assert.equal(letters.steps.length,13);
-  assert.ok(letters.main.glyphs[3].onset>1&&letters.main.glyphs[6].onset<2);
-  assert.equal(letters.main.glyphs[12].onset,2.5);
+  assert.deepEqual(song.cues.map(v=>v.text),['I','watch','the','moon']);
+  assert.deepEqual(song.cues.map(v=>v.t),[0,1,2,2.5]);
+  assert.equal(new Set(song.cues.map(v=>v.x)).size,4);
+  assert.ok(song.cues.every(v=>v.main.glyphs.every(g=>g.onset===0)));
+  assert.ok(song.cues.every(v=>v.phrase.translation===timed[0].translation));
+  const letters=plan(timed,'','',4,{follow:'char',popSpeed}).cues;
+  assert.equal(letters.length,13);
+  assert.ok(letters[2].t>1&&letters[5].t<2);
+  assert.equal(letters[9].t,2.5);
 }
-const graphemeLine=plan([{t:0,text:'风🌙e\u0301 👩‍🚀'}],'','',3,{follow:'char'}).cues[0];
-assert.equal(graphemeLine.steps.length,4);
+const graphemeLine=plan([{t:0,text:'风🌙e\u0301 👩‍🚀'}],'','',3,{follow:'char'});
+assert.equal(graphemeLine.cues.length,4);
 const {camera}=require('../flowlyrics.js');
 const shotPlan=plan(timed,'','',4,{follow:'word'});
-const still=plan(timed,'','',4,{follow:'line'});
-assert.ok(camera(shotPlan,.25).x<camera(still,.25).x);
-assert.ok(camera(shotPlan,3).x>camera(still,3).x);
+const positions=shotPlan.cues.map(v=>camera(shotPlan,v.t).x);
+assert.ok(positions.every((x,i)=>i===0||x>positions[i-1]));
 const seekTo=camera(shotPlan,1.15);
 camera(shotPlan,3.8);
 assert.deepEqual(camera(shotPlan,1.15),seekTo);
 const track3d=plan([...timed,{t:4,text:'下一行'}],'','',7,{follow:'word',lines:false});
-assert.ok(frameShot(track3d,.25,496,310).x<frameShot(track3d,3,496,310).x);
+assert.deepEqual(track3d.frames[0].group.slice(0,4).map(v=>v.text),['I','watch','the','moon']);
+const roll=plan(lines,'','',24,{follow:'char'});
+assert.deepEqual(roll.frames.map(f=>[f.start,f.end]),plan(lines,'','',24).frames.map(f=>[f.start,f.end]));
+for(const f of roll.frames){
+  assert.ok(f.group.every(v=>Number.isFinite(v.plane.z)));
+  for(let t=f.start;t<f.end;t+=.03){
+    const shot=frameShot(roll,t,496,310);
+    assert.ok(shot.layers.length&&Number.isFinite(shot.x));
+    assert.ok(Math.abs(1-shot.layers.reduce((sum,l)=>sum+l.weight,0))<1e-6);
+  }
+}
 assert.equal(config.global.switchSpeed,100);
 assert.equal(sanitize({switchSpeed:1}).switchSpeed,50);
 assert.equal(sanitize({switchSpeed:250}).switchSpeed,200);
