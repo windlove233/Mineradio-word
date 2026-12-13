@@ -25,18 +25,18 @@ const json=JSON.stringify(config);
 assert.ok(!json.includes(song.localKey));
 assert.deepEqual(preferences(JSON.parse(json)),config);
 const lines=Array.from({length:12},(_,i)=>({t:i*2,text:'Sample '+(i%7)}));
-const quartet=['rain','tide','orbit','dunes'];
-for(const name of quartet)assert.equal(config.global[name],false);
-for(let mask=0;mask<256;mask++){
-  const flags=Object.fromEntries(['lines','depth','record','scope',...quartet].map((k,i)=>[k,!!(mask&(1<<i))]));
+const studies=['tide','orbit'];
+for(const name of studies)assert.equal(config.global[name],false);
+for(let mask=0;mask<64;mask++){
+  const flags=Object.fromEntries(['lines','depth','record','scope',...studies].map((k,i)=>[k,!!(mask&(1<<i))]));
   const scored=schedule(lines,'','',24,flags);
   const solo=schedule([],'','',65,flags);
-  for(const [score,names] of [[scored,['rain','tide']],[solo,['orbit','dunes']]]){
+  for(const [score,names] of [[scored,['tide']],[solo,['orbit']]]){
     const shown=new Set();
     for(let t=0;t<score.duration;t++){
       const current=score.at?.(t);
       if(current?.plate)shown.add(current.plate);
-      if(current?.mark?.scene&&current.mark.scene!=='auto')assert.equal(flags[current.mark.scene],true);
+      if(current?.mark?.scene&&!['auto','plain'].includes(current.mark.scene))assert.equal(flags[current.mark.scene],true);
     }
     assert.deepEqual(shown,new Set(names.filter(k=>flags[k])));
   }
@@ -46,7 +46,28 @@ const ink=schedule(lines,'','',24,{rain:true,tide:true,orbit:true},[
 assert.equal(ink.at(5).plate,'orbit');
 assert.equal(ink.at(9).plate,'tide');
 assert.equal(ink.at(11).plate,'tide');
-assert.equal(ink.at(.7).plate,'rain');
+assert.equal(ink.at(.7).plate,'tide');
+assert.deepEqual(markers([{time:1,scene:'rain'},{time:2,scene:'dunes'}]),[]);
+const lyrics=n=>Array.from({length:n},(_,i)=>({t:i*2,text:'Moon '+i}));
+const mixed={lines:true,depth:true,tide:true,orbit:true,scope:true,record:true};
+const concert=schedule(lyrics(15),'','',44,mixed);
+const group=concert.frames[0];
+assert.equal(group.group.length,8);
+for(let t=group.start;t<group.end;t+=.025)
+  assert.equal(concert.at(t+.1,t).frame,group);
+assert.equal(concert.at(group.end+.1,group.end).plate,'orbit');
+assert.equal(concert.at(group.end-.01).frame,group);
+for(let n=9;n<70;n++){
+  const show=schedule(lyrics(n),'','',2*n,mixed);
+  for(const f of show.frames){
+    assert.ok(f.group.length<=8&&f.group.every(v=>Number.isFinite(v.plane.z)));
+    assert.equal(show.at(f.start).frame,f);
+    assert.equal(show.at(f.end-.001).frame,f);
+    const after=show.at(f.end);
+    if(f.end<show.duration&&after.mark.scene==='lines')
+      assert.equal(show.at(f.end+6.99).mark.scene,'lines');
+  }
+}
 const songScore=schedule(lines,'Song','Artist',24,sanitize({}),points);
 assert.equal(songScore.at(1).score,songScore);
 assert.equal(songScore.at(10).score.frames[0].start,0);

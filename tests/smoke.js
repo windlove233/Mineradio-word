@@ -239,7 +239,7 @@
    el('flow-remember').click();
    const timeline=el('flowlyrics-motion');
    const framesSeen=new Set();
-   for(const key of ['rain','tide','orbit','dunes']){
+   for(const key of ['tide','orbit']){
      check(!option(key).checked,key+' off on upgrade');
      option(key).click();
      timeline.querySelector('.flow-time input').value='0:00';
@@ -344,7 +344,7 @@
    window.lyricsLines=['All these years','We were young','The road ahead','A quiet Sunday','A letter in my hand','I hear you calling','Take me home','To the river','We meet again','Before dawn','Where we began','Goodnight'].map((text,i)=>({
      t:i*1.66,text,translation:['那些年','我们还年轻','前方的路','安静的星期天','手中的信','我听见你的呼唤','带我回家','去河边','我们再相逢','天亮之前','故事开始的地方','晚安'][i]
    }));
-   const samples=[1,4.5,5.9,6.98,8.25,9.55,10.8,12.6,14.2,15.8,16.88,17.91,18.8,19.28,19.98];
+   const samples=[1,4.5,5.9,6.98,8.25,9.55,10.8,12.6,14.2,15.8,16.88,17.91,18.8,19.42,19.999];
    let memoryFrame,wideFrame,nearFrame;
    for(const [i,time] of samples.entries()){
      audio.currentTime=time;await tick();
@@ -352,11 +352,12 @@
      check(!stage.hidden,'active scene '+i);
      if(i===7)nearFrame=stage.toDataURL();
      if(i===5)memoryFrame=stage.toDataURL();
-     if(i===11){
+     if(i===13){
        wideFrame=stage.toDataURL();
        const c=stage.getContext('2d'),k=Math.min(stage.width/640,stage.height/448);
-       for(const [x,y] of [[0,-169],[262,0],[0,159],[-264,0]]){
-         const data=c.getImageData(Math.round(stage.width/2+x*k)-2,Math.round(stage.height*.485+y*k)-2,5,5).data;
+       for(const [x,y] of [[0,-166],[273,0],[0,162],[-264,0]]){
+         // At full pull-back the bars share the layout's 91% / 94% safe area.
+         const data=c.getImageData(Math.round(stage.width/2+x*.91*k)-2,Math.round(stage.height*.485+y*.94*k)-2,5,5).data;
          check(data.some((n,i)=>i%4===0&&n<145),'frame edge '+x+','+y);
        }
      }
@@ -365,10 +366,21 @@
    check(stage.getContext('2d').getImageData(4,4,1,1).data[0]<3,'fade to black');
    audio.currentTime=samples[5];await tick();
    check(stage.toDataURL()===memoryFrame,'exact memory scene on seek');
-   audio.currentTime=samples[11];await tick();
+   audio.currentTime=samples[13];await tick();
    check(stage.toDataURL()===wideFrame,'return to full five-line composition');
    audio.currentTime=samples[7];await tick();
    check(!stage.hidden&&stage.toDataURL()===nearFrame,'spatial projection restored on seek');
+   const previousLines=window.lyricsLines;
+   option('lines').click();option('orbit').click();
+   window.lyricsLines=Array.from({length:5},(_,i)=>({t:i*2,text:'Moon '+i}));
+   audio.currentTime=14.2;await tick();
+   const overlap=stage.toDataURL();
+   audio.currentTime=15.6;await tick();
+   check(stage.toDataURL()!==overlap,'depth resolves into orbit');
+   audio.currentTime=14.2;await tick();
+   check(stage.toDataURL()===overlap,'seek into depth to orbit dissolve');
+   option('lines').click();option('orbit').click();
+   window.lyricsLines=previousLines;await tick();
    const button=el('flowlyrics-export').querySelector('button');
    const quality=el('flowlyrics-export').querySelector('select');
    const meter=el('flowlyrics-export').querySelector('progress');
