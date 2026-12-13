@@ -122,6 +122,7 @@
    check(reachable(option('lines'))&&reachable(option('scope')),'scene switches reachable');
    setFxPanelTab('lyrics');await tick();
    check(reachable(option('translation'))&&reachable(option('delay')),'lyric controls reachable');
+   check(reachable(option('switchSpeed'))&&option('switchSpeed').value==='100','original lyric speed by default');
    el('fx-console-tab-system').click();await tick();
    check(reachable(el('flowlyrics-export').querySelector('button')),'export reachable in system');
    setFxPanelTab(oldTab);await tick();
@@ -226,6 +227,10 @@
      control.dispatchEvent(new Event('input',{bubbles:true}));
    };
    const beforeStyle=stage.toDataURL();
+   setFlow('switchSpeed','150');await tick();
+   check(stage.toDataURL()!==beforeStyle&&option('switchSpeed').parentElement.querySelector('output').textContent==='150%','switch speed in paused preview');
+   setFlow('switchSpeed','100');await tick();
+   check(stage.toDataURL()===beforeStyle,'original lyric speed restored');
    el('flow-remember').click();setFlow('theme','midnight');setFlow('size','120');await tick();
    check(stage.toDataURL()!==beforeStyle&&stage.getContext('2d').getImageData(10,10,1,1).data[0]<90,'song theme');
    option('gpu').click();await tick();

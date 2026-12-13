@@ -62,14 +62,14 @@
     return {glyphs:groups.flat(), height:rowSize*1.09*groups.length};
   }
   const defaults={lines:true,depth:true,record:true,scope:true,tide:false,orbit:false,translation:true,delay:100,
-    theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,camera:100,
+    theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,switchSpeed:100,camera:100,
     dissolve:100,frequency:24,adaptive:true,grain:100,light:100,performance:'balanced',gpu:false};
   const choices={
     theme:{origin:'初始',paper:'纸白',memory:'回忆',cinema:'胶片',midnight:'午夜',mist:'雾'},
     font:{auto:'场景字体',sans:'黑体',serif:'宋体',mono:'等宽'},
     performance:{eco:'节能 · 1080p30',balanced:'均衡 · 1080p60',high:'高画质 · 1440p120',ultra:'极致 · 2160p60'}
   };
-  const ranges={delay:[-1000,1000,50],weight:[300,800,100],size:[70,135,5],spacing:[-5,25,1],
+  const ranges={delay:[-1000,1000,50],switchSpeed:[50,200,5],weight:[300,800,100],size:[70,135,5],spacing:[-5,25,1],
     camera:[0,150,5],dissolve:[0,150,5],frequency:[8,40,2],grain:[0,150,5],light:[0,150,5]};
   const sceneNames={auto:'自动',lines:'线条歌词',depth:'3D 歌词',tide:'归潮',record:'黑胶唱片',scope:'示波器',orbit:'星仪',plain:'纯白',out:'淡出'};
   const versePrints=['tide'],restPrints=['orbit'];
@@ -305,8 +305,12 @@
       v.y=pair?prev.y+Math.max(62,(prev.height+v.height)*.5+21):
         baseline+64*sin(i*1.94)+25*sin(i*.733);
       v.z=v.memory?500+14*cos(i*1.73):490+65*cos(i*1.73);
-      v.arrive=v.t+Math.min(.32,span*.19);
-      v.depart=v.t+span-Math.min(v.words.length?1.35:1.85,span*(v.memory?.51:.49));
+      // Scale only the handoff around each cue, never the lyric clock.
+      const enter=Math.min(.32,span*.19);
+      const leave=Math.min(v.words.length?1.35:1.85,span*(v.memory?.51:.49));
+      const stretch=v.cover?1:Math.min(100/modes.switchSpeed,.86*span/(enter+leave));
+      v.arrive=v.t+enter*stretch;
+      v.depart=v.t+span-leave*stretch;
     });
     // Each segment has an approach and a glide. Bounded tangents prevent overshoot.
     const keys=[];
@@ -724,7 +728,7 @@
       const v=group[j],slot=slotFor(j,group.length);
       const beat=nearestBeat(beats,v.t,offset);
       const next=group[j+1]?nearestBeat(beats,group[j+1].t,offset):end;
-      const ramp=at=>smooth((t-at+.47)/.72);
+      const ramp=at=>smooth(((t-at)*(score.modes.switchSpeed/100)+.47)/.72);
       const weight=(j?ramp(beat):1)*(j===group.length-1?1:1-ramp(next));
       if(weight<=0)continue;
       const clock=t;
@@ -1202,7 +1206,8 @@
       const flash=smooth((cam.u%12-5.64)/.66)*(1-smooth((cam.u%12-6.3)/.54));
       const normal=(1-.81*defocus)*(1-smooth((offset-.64)/.29));
       const held=echo*clamp(1-.34*past+.43*flash*smooth(past-1));
-      const alpha=flow*Math.max(normal,held)*smooth((age+.46)/.48);
+      const speed=v.cover?1:look.switchSpeed/100;
+      const alpha=flow*Math.max(normal,held)*smooth((age*speed+.46)/.48);
       if(alpha<.003)return;
       ctx.save();
       ctx.translate(p.x,p.y);ctx.scale(p.k,p.k);
@@ -1252,11 +1257,12 @@
     }
     function lettering(v,age,alpha,defocus,gap,depthBlur=0,paint=ctx){
       const block=v.main.height+(v.translation?v.sub.height+gap:0);
+      const speed=v.cover?1:look.switchSpeed/100;
       for(const [row,sub] of [[v.main,false],[v.sub,true]]){
         let font='';
         for(const glyph of row.glyphs) {
           const d=age-glyph.onset-(sub?.065:0);
-          const a=v.memory?smooth((d+.035)/.105):smooth((d+.18)/Math.min(.42,v.span*.36));
+          const a=v.memory?smooth((d*speed+.035)/.105):smooth((d*speed+.18)/Math.min(.42,v.span*.36));
           if(!a)continue;
           const breathe=glyph.hold>.46?smooth(d/glyph.hold):0;
           paint.globalAlpha=alpha*a*(sub?.88:1);
@@ -1365,7 +1371,7 @@
               }
             }
             ctx.fillStyle=slot===4?'#16171c':'#34343c';
-            const alpha=opacity*light*smooth((age+.055)/.25);
+            const alpha=opacity*light*smooth((age*(look.switchSpeed/100)+.055)/.25);
             if(alpha>0){
               if(!active&&age>=v.span)drawPast(v,p,alpha);
               else lettering(v,age,alpha,0,2,p.blur);
@@ -1501,7 +1507,7 @@
         const x=(name==='tide'?-.105*w:0)+move*4*sin(raw*.38);
         const zoom=Math.min(1.15,w*(name==='tide'?.51:.74)/cue.extent,h*.27/(cue.block+5))*(1-.036*move*cos(raw*.58));
         ctx.translate(x,y+move*2*sin(raw*.67));ctx.scale(zoom,zoom);
-        const release=1-smooth(1-(cue.span-age)/Math.min(.46,cue.span*.24));
+        const release=1-smooth(1-(cue.span-age)/Math.min(.46*100/look.switchSpeed,cue.span*.24));
         ctx.fillStyle=slate;
         lettering(cue,age,release,0,5);
       }
@@ -1963,11 +1969,15 @@
   const lyricsBox=document.createElement('section'),motionBox=document.createElement('section');
   lyricsBox.id='flowlyrics-lyrics';motionBox.id='flowlyrics-motion';
   const toggle=(key,name)=>`<label><input type="checkbox" data-flow="${key}">${name}</label>`;
+  const slider=(key,name)=>`<label>${name}<output></output><input type="range" aria-label="${name}" data-flow="${key}"
+    min="${ranges[key][0]}" max="${ranges[key][1]}" step="${ranges[key][2]}"></label>`;
   lyricsBox.innerHTML=`<fieldset><legend>悬浮歌词</legend>
     ${toggle('translation','显示译文')}
     <label>歌词延迟 <output></output><input type="range" aria-label="歌词延迟（毫秒）"
       data-flow="delay" min="-1000" max="1000" step="50"></label>
-    <small>叠加到当前歌曲的校准时间，负值表示提前。</small></fieldset>`;
+    <small>叠加到当前歌曲的校准时间，负值表示提前。</small>
+    ${slider('switchSpeed','切词速度')}
+    <small>100% 为原速。调节换句快慢，保留歌词时间戳。</small></fieldset>`;
   motionBox.innerHTML=`<fieldset><legend>歌词场景</legend>
     <div>${toggle('lines','线条歌词')}${toggle('depth','3D 歌词')}${toggle('tide','归潮')}</div>
     <small></small></fieldset>
@@ -1975,8 +1985,6 @@
     <div>${toggle('record','黑胶唱片')}${toggle('scope','示波器')}${toggle('orbit','星仪')}</div>
     <small></small></fieldset>`;
   const appearance=document.createElement('section'),system=document.createElement('section');
-  const slider=(key,name)=>`<label>${name}<output></output><input type="range" aria-label="${name}" data-flow="${key}"
-    min="${ranges[key][0]}" max="${ranges[key][1]}" step="${ranges[key][2]}"></label>`;
   const select=(key,name)=>`<label>${name}<select data-flow="${key}">${Object.entries(choices[key])
     .map(([id,title])=>`<option value="${id}">${title}</option>`).join('')}</select></label>`;
   lyricsBox.insertAdjacentHTML('beforeend',`<fieldset><legend>文字排版</legend>

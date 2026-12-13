@@ -25,6 +25,19 @@ const json=JSON.stringify(config);
 assert.ok(!json.includes(song.localKey));
 assert.deepEqual(preferences(JSON.parse(json)),config);
 const lines=Array.from({length:12},(_,i)=>({t:i*2,text:'Sample '+(i%7)}));
+assert.equal(config.global.switchSpeed,100);
+assert.equal(sanitize({switchSpeed:1}).switchSpeed,50);
+assert.equal(sanitize({switchSpeed:250}).switchSpeed,200);
+const speeds=[50,100,200].map(switchSpeed=>plan(lines,'','',24,{switchSpeed}));
+const [slow,original,fast]=speeds;
+assert.ok(slow.cues[0].depart<original.cues[0].depart&&original.cues[0].depart<fast.cues[0].depart);
+const blend=s=>frameShot(s,s.frames[0].group[1].t-.2,496,310).layers.at(-1).weight;
+assert.ok(blend(slow)>blend(original)&&blend(original)>blend(fast));
+for(const score of speeds){
+  assert.deepEqual(score.cues.map(v=>[v.t,v.span,v.main.glyphs.map(g=>g.onset)]),
+    original.cues.map(v=>[v.t,v.span,v.main.glyphs.map(g=>g.onset)]));
+  for(let i=1;i<2400;i++)assert.ok(score.position(i/100)>=score.position((i-1)/100));
+}
 const studies=['tide','orbit'];
 for(const name of studies)assert.equal(config.global[name],false);
 for(let mask=0;mask<64;mask++){
