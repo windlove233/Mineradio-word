@@ -1,0 +1,34 @@
+name: FlowLyrics release
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify engine and configuration
+        shell: pwsh
+        run: |
+          node tests/engine.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/profiles.cjs
+      - name: Verify package
+        shell: pwsh
+        run: ./package.ps1 -Version ($env:GITHUB_REF_NAME.Substring(1))
+      - name: Publish verified archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version=$env:GITHUB_REF_NAME.Substring(1)
+          $archive="dist/FlowLyrics-$version.zip"
+          $options=@('--verify-tag','--title',"FlowLyrics $version",'--notes-file','RELEASE.md')
+          if ($version.Contains('-rc.')) { $options+='--prerelease' }
+          gh release create $env:GITHUB_REF_NAME $archive "$archive.sha256" @options

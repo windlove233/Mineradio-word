@@ -217,6 +217,7 @@
    check(stage.toDataURL()!==beforeStyle&&stage.getContext('2d').getImageData(10,10,1,1).data[0]<90,'song theme');
    option('gpu').click();await tick();
    check(!stage.hidden&&stage.getContext('2d').getImageData(10,10,1,1).data[0]<90,'GPU or fallback orientation and color');
+   report.post=stage.dataset.post;
    option('gpu').click();
    const originalIndex=currentIdx;
    window.currentIdx=originalIndex?0:1;await tick();
@@ -231,6 +232,25 @@
    check(stage.toDataURL()===white,'manual plain scene on playback clock');
    timeline.querySelector('li button:last-child').click();await tick();
    check(stage.toDataURL()===beforeStyle,'remove scene restores automatic direction');
+   const profileText=localStorage.getItem('flowlyrics.preferences.v2');
+   const importFile=document.querySelector('.flowlyrics-options input[type=file]');
+   const importTest=async text=>{
+     const files=new DataTransfer();
+     files.items.add(new File([text],'profile.json',{type:'application/json'}));
+     importFile.files=files.files;
+     const oldConfirm=window.confirm;window.confirm=()=>true;
+     try{await importFile.onchange();await tick();}finally{window.confirm=oldConfirm;}
+   };
+   setFlow('theme','mist');
+   await importTest('{"version":19}');
+   check(option('theme').value==='mist','invalid configuration keeps old values');
+   await importTest(profileText);
+   check(option('theme').value==='origin'&&stage.toDataURL()===beforeStyle,'JSON restore');
+   for(const name of ['paper','memory','cinema','mist','midnight']){
+     setFlow('theme',name);await tick();
+     check(!stage.hidden&&stage.toDataURL()!==beforeStyle,'color '+name);
+   }
+   setFlow('theme','origin');
    const sheet=document.createElement('canvas'),g=sheet.getContext('2d');
    sheet.width=1200;sheet.height=5*Math.round(400*stage.height/stage.width);
    const times=[.32,1.6,2.4,2.7,3.15,4.8,5.6,6.2,7.4,8.7,9.6,10.6,14.7,16.5,18.7];
@@ -337,11 +357,18 @@
      resolve(fetch(e.target.href).then(r=>r.blob()));
    },true));
    const timeBefore=audio.currentTime;
+   el('flowlyrics-export').querySelector('[name=start]').value='0.5';
+   el('flowlyrics-export').querySelector('[name=end]').value='2';
    button.click();
    check(quality.disabled&&!meter.hidden,'render progress visible and profile locked');
    const blob=await Promise.race([capture,wait(65000).then(()=>{throw Error(status.textContent)})]);
    URL.revokeObjectURL(songNow.localUrl);songNow.localUrl=originalUrl;
    check(blob.size>20000&&audio.paused&&timeBefore===audio.currentTime,'offline export with unchanged playback');
+   const video=document.createElement('video');
+   video.src=URL.createObjectURL(blob);
+   await new Promise((resolve,reject)=>{video.onloadedmetadata=resolve;video.onerror=()=>reject(Error('cannot decode output'))});
+   check(Math.abs(video.duration-1.5)<.1,'clip duration');
+   URL.revokeObjectURL(video.src);
    check(!quality.disabled&&meter.hidden,'export controls reset');
    report.movie=await new Promise(resolve=>{
      const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.readAsDataURL(blob);

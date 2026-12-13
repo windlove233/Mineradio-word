@@ -117,7 +117,11 @@
     base.at=time=>{
       const mark=list.findLast(p=>p.time<=time);
       const name=mark?.scene;
-      if(!name||name==='auto'||name==='out')return {score:base,mark};
+      if(!name||name==='auto')return {score:base,mark};
+      if(name==='out'){
+        const prior=list.findLast(p=>p.time<mark.time&&p.scene!=='out');
+        return {score:prior?base.at(prior.time).score:base,mark};
+      }
       if(!saved.has(name)){
         const instrumental=name==='record'||name==='scope';
         const modes={...options,lines:name==='lines',depth:name==='depth',
@@ -155,7 +159,7 @@
   }
   function plan(lines,title,artist,duration,options={},beats=[]) {
     const modes={...defaults,...options};
-    const custom={sans:memoryFaces,serif:faces,mono:paperFaces}[modes.font];
+    const custom={sans:['"Segoe UI","Microsoft YaHei",sans-serif',faces[1]],serif:faces,mono:paperFaces}[modes.font];
     function typeset(v,style){
       v.style=custom||style;v.weight=modes.weight;
       v.main=layout(v.text,v.words,v.t,v.span,false,v.style,modes);
@@ -824,21 +828,32 @@
       points.forEach(({x,y},i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
       ctx.globalAlpha=clamp(alpha);ctx.lineWidth=weight;ctx.stroke();
     }
+    const paths=new WeakMap();
     function drawTrail(cues,cam,flow){
       // Fade by distance along the stroke. A screen-space gradient would cut off
       // the returning branch at a U-turn. Keep the tail invisible on wide screens.
       const grid=72,rear=rearLimit(cues,cam,width/scale,height/scale);
+      let cache=paths.get(cues);
+      if(!cache){cache=[new Map(),new Map()];paths.set(cues,cache);}
       for(const grey of [true,false]){
         const tip=grey?cam.echo:cam.head;
         const alpha=flow*(grey?.6:.8);
         ctx.strokeStyle=grey?'#797c80':'#202125';
-        const at=u=>project(cam,trail(cues,u,grey));
+        const path=cache[+grey];
+        const at=(u,n)=>{
+          if(n===undefined)return project(cam,trail(cues,u,grey));
+          if(!path.has(n)){
+            if(path.size>=2048)path.delete(path.keys().next().value);
+            path.set(n,trail(cues,u,grey));
+          }
+          return project(cam,path.get(n));
+        };
         let points=[at(rear)],last=0;
         for(let n=floor(rear*grid)+1;n<=Math.ceil(tip*grid);n++){
           const u=Math.min(tip,n/grid);
           const fade=smooth((u-cam.u+3.8+width/scale/258)/1.16);
           const opacity=Math.round(fade*18)/18;
-          points.push(at(u));
+          points.push(at(u,u===tip?undefined:n));
           if(opacity!==last||u===tip){
             const weight=grey?.64:.84;
             // Taper only the last few projected pixels. A single continuous
@@ -865,11 +880,13 @@
     let trace,filmGrain,gate,stock,stockFrame;
     function fixedStock(t){
       // At 120 fps each 25 Hz film exposure spans four or five wave frames.
-      if(!workerMode){film(t,1);return;}
+      if(stock&&(stock.width!==width||stock.height!==height||stock.grain!==look.grain)){
+        stock=undefined;stockFrame=undefined;
+      }
       const frame=floor(t*25);
       if(!stock||stockFrame!==frame){
         film(t,1);
-        if(!stock){stock=newSurface();stock.width=width;stock.height=height;}
+        if(!stock){stock=newSurface();stock.width=width;stock.height=height;stock.grain=look.grain;}
         stock.getContext('2d',{alpha:false}).drawImage(canvas,0,0);
         stockFrame=frame;
       }else{
@@ -1339,18 +1356,33 @@
       }
       ctx.restore();
     }
+    let dissolveLayer;
     function draw(base,t,bins,rawTime,beats=playbackBeats(),rate=window.analyser?.context?.sampleRate||48000) {
-      const {score,mark}=base.at?.(rawTime)||{score:base};
+      const selected=base.at?.(rawTime)||{score:base};
+      const mark=selected.mark,span=.44*base.modes.dissolve/100;
+      const overlap=mark?.time>0&&mark.scene!=='out'&&rawTime-mark.time<span;
+      if(overlap){
+        paint(base.at(mark.time-.001),t,bins,rawTime,beats,rate);
+        if(!dissolveLayer||dissolveLayer.width!==width||dissolveLayer.height!==height){
+          dissolveLayer=newSurface();dissolveLayer.width=width;dissolveLayer.height=height;
+        }
+        dissolveLayer.getContext('2d').drawImage(canvas,0,0);
+      }
+      paint(selected,t,bins,rawTime,beats,rate);
+      if(overlap){
+        ctx.save();ctx.setTransform(1,0,0,1,0,0);
+        ctx.globalAlpha=1-smooth((rawTime-mark.time)/span);
+        ctx.drawImage(dissolveLayer,0,0);ctx.restore();
+      }
+    }
+    function paint({score,mark},t,bins,rawTime,beats,rate){
       look=score.modes;
       render(score,t,bins,rawTime,beats,rate);
       const cue=score.cues.findLast(v=>v.t<=t)||score.cues[0];
       ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;
       if(!cue.plain){
         grade(rawTime);
-        if(mark&&mark.time>0&&mark.scene!=='out'){
-          ctx.globalAlpha=.52*look.dissolve/100*(1-smooth((rawTime-mark.time)/.48));
-          ctx.fillStyle=look.theme==='midnight'?'#141c2a':'#fff';ctx.fillRect(0,0,width,height);
-        }
+        fadeOut(score,rawTime);
       }
       if(mark?.scene==='out'){
         ctx.globalAlpha=smooth((rawTime-mark.time)/1.5);
@@ -1364,10 +1396,14 @@
       if(look.gpu){
         try{
           if(gpuGrade===undefined)gpuGrade=makeGrade();
-          if(gpuGrade?.(canvas,ctx,tint,look,time))return;
+          if(gpuGrade?.(canvas,ctx,tint,look,time)){
+            if(canvas.dataset)canvas.dataset.post='webgl2';
+            return;
+          }
         }catch(error){console.warn('FlowLyrics WebGL2',error);}
         gpuGrade=null;
       }
+      if(canvas.dataset&&canvas.dataset.post!=='canvas')canvas.dataset.post='canvas';
       if(tint){
         if(look.theme==='midnight'){
           ctx.globalCompositeOperation='difference';ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);
@@ -1395,7 +1431,6 @@
         ctx.lineCap=ctx.lineJoin='round';
         drawScope(scope,rawTime,bins,beats,1,rate,score,null);
         filmGate(1);
-        fadeOut(score,rawTime);
         return;
       }
       const current=score.cues.findLast(v=>v.t<=t)||score.cues[0];
@@ -1415,7 +1450,6 @@
           drawScope(scope,rawTime,bins,beats,1,rate,score,null);
           filmGate(scope.mix);
         }else trace=null;
-        if(!current.plain)fadeOut(score,rawTime);
         return;
       }
       const cam=scopeCamera(camera(score,t,width/scale,height/scale),scope,width/scale);
@@ -1468,7 +1502,6 @@
       }
       if(scope)filmGate(scope.mix);
       else transition(shot,cam);
-      fadeOut(score,rawTime);
     }
     function fadeOut(score,rawTime){
       const fade=score.duration>0?smooth(1-(score.duration-rawTime)/Math.min(1.5,score.duration*.08)):0;
@@ -1505,7 +1538,7 @@
 
   // Store the overlay separately from MR's numeric shader preset.
   const storageKey='flowlyrics.preferences.v2';
-  let saved=preferences(),activeKey='',selectedSong,settings=saved.global,points=[];
+  let saved=preferences(),activeKey='',selectedSong=null,settings=saved.global,points=[];
   try{saved=preferences(JSON.parse(localStorage.getItem(storageKey)||localStorage.getItem('flowlyrics.preferences.v1')));}catch{}
   settings=saved.global;
   function persist(){
@@ -1554,7 +1587,25 @@
       <option>1080p · 60 fps　流畅</option>
       <option>4K · 30 fps　超高清</option>
     </select>
+    <details><summary>片段与编码设置</summary>
+      <fieldset>
+        <label>起点（秒）<input name="start" type="number" min="0" step=".01" value="0"></label>
+        <label>终点（秒）<input name="end" type="number" min="0" step=".01" placeholder="到结尾"></label>
+        <section hidden>
+          <label>宽度<input name="width" type="number" min="320" max="3840" step="2" value="2560"></label>
+          <label>高度<input name="height" type="number" min="240" max="2160" step="2" value="1440"></label>
+          <label>帧率<select name="fps"><option>24</option><option>25</option><option>30</option><option>48</option><option>50</option><option>60</option><option>100</option><option selected>120</option></select></label>
+          <label>目标码率 Mbps<input name="rate" type="number" min="2" max="200" value="48"></label>
+          <label>视频编码<select name="codec"><option value="hevc">HEVC</option><option value="h264">H.264</option></select></label>
+          <button type="button" id="flow-folder">选择保存目录</button>
+          <button type="button" id="flow-default-folder">恢复下载目录</button>
+          <small></small>
+        </section>
+        <button type="button" id="flow-batch">批量导出播放队列</button>
+      </fieldset>
+    </details>
     <progress hidden max="100" aria-label="导出进度"></progress>
+    <button type="button" id="flow-open-folder" hidden>打开保存目录</button>
     <div class="fx-sub" role="status"></div>`;
   style.textContent+=`
     #flowlyrics-export{margin:4px 0 12px}
@@ -1564,32 +1615,51 @@
     #flowlyrics-export select{box-sizing:border-box;width:100%;margin-top:7px;padding:6px 9px;border:1px solid #ffffff24;
       border-radius:8px;color:#eee7d8;background:#ffffff0a;font:inherit;font-size:12px;cursor:pointer;color-scheme:dark}
     #flowlyrics-export option{background:#222629}
+    #flowlyrics-export [hidden]{display:none!important}
+    #flowlyrics-export details{margin-top:9px;font-size:12px}
+    #flowlyrics-export summary{cursor:pointer;padding:6px 0}
+    #flowlyrics-export fieldset{border:0;padding:0;min-width:0}
+    #flowlyrics-export label{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:4px 0}
+    #flowlyrics-export label :is(input,select){margin:0;width:47%;box-sizing:border-box;border:1px solid #ffffff24;
+      border-radius:7px;color:inherit;background:#ffffff09;font:inherit;padding:5px}
+    #flowlyrics-export small{display:block;overflow-wrap:anywhere;padding:5px 0}
+    #flowlyrics-export button:not(:first-child),#flowlyrics-export fieldset button{margin-top:5px;color:inherit;cursor:pointer;border:1px solid #ffffff24}
     #flowlyrics-export progress{width:100%;height:6px;margin-top:7px;accent-color:#f4d28a}
     #flowlyrics-export .fx-sub{margin:6px 0 0;text-align:center;overflow-wrap:anywhere}`;
   const exportButton=exportBox.querySelector('button'),label=exportButton.querySelector('span');
   const status=exportBox.querySelector('[role=status]');
   const quality=exportBox.querySelector('select'),meter=exportBox.querySelector('progress');
+  const advanced=exportBox.querySelector('fieldset'),custom=advanced.querySelector('section');
+  const batch=advanced.querySelector('#flow-batch'),openFolder=exportBox.querySelector('#flow-open-folder');
+  const field=name=>advanced.querySelector('[name="'+name+'"]');
+  const folderLabel=()=>custom.querySelector('small').textContent=document.documentElement.dataset.flowlyricsFolder||'下载 / FlowLyrics';
+  new MutationObserver(folderLabel).observe(document.documentElement,{attributes:true,attributeFilter:['data-flowlyrics-folder']});
   const profiles=[[1280,720,30,5],[1920,1080,30,12],[1920,1080,60,18],[3840,2160,30,38]];
   status.textContent='整首歌曲 · 保留原声';
   function offerNvenc(){
     if(document.documentElement.dataset.flowlyricsNvenc!=='1'||profiles.length>4)return;
-    profiles.push([2560,1440,120,48]);
-    quality.add(new Option('2.5K · 120 fps　NVIDIA NVENC'));
+    profiles.push([2560,1440,120,48,'hevc']);
+    quality.add(new Option('2.5K · 120 fps　NVENC / 自定义'));
     quality.selectedIndex=4;
+    custom.hidden=false;folderLabel();
     status.textContent='2560 × 1440 · HEVC · 约 360–600 MB/分钟';
   }
   offerNvenc();
   window.addEventListener('DOMContentLoaded',offerNvenc,{once:true});
   quality.onchange=()=>{
+    custom.hidden=quality.selectedIndex!==4;
     const [,,fps,mbps]=profiles[quality.selectedIndex];
     const seconds=window.audio?.duration;
-    status.textContent=fps===120?'2560 × 1440 · HEVC · 约 360–600 MB/分钟':
+    status.textContent=fps===120?field('width').value+' × '+field('height').value+' · '+field('fps').value+
+      ' fps · '+field('codec').selectedOptions[0].textContent+' · '+field('rate').value+' Mbps':
       Number.isFinite(seconds)?'预计 '+Math.ceil(seconds*(mbps+.192)/8)+' MB · '+fps+' fps':'整首歌曲 · 保留原声';
   };
+  custom.oninput=()=>quality.onchange();
+  let batchLabel='';
   function showProgress({percent,remaining,ext}){
     meter.value=percent;
     const eta=remaining>0?' · 约剩 '+floor(remaining/60)+' 分 '+remaining%60+' 秒':'';
-    status.textContent=percent===100?'正在合并音画…':ext.toUpperCase()+' · '+percent+'%'+eta;
+    status.textContent=batchLabel+(percent===100?'正在合并音画…':ext.toUpperCase()+' · '+percent+'%'+eta);
   }
   let job;
   function syncExport(){
@@ -1804,7 +1874,19 @@
     }
   }
   if(panel)new MutationObserver(syncConsole).observe(panel,{childList:true});
-  exportButton.onclick=async()=>{
+  async function queuedLyrics(song){
+    const custom=window.getCustomLyricEntry?.(song);
+    if(custom?.text&&window.parseCustomLyricText)return window.parseCustomLyricText(custom.text);
+    let payload=song.lyric?{lyric:song.lyric}:await window.readPersistentLyricCache?.(song);
+    if(!payload&&song.hasLyric&&song.localFileId)
+      payload=await window.desktopWindow?.readLocalMusicLyric?.(song.localFileId);
+    if(!payload&&!song.localUrl&&window.lyricEndpointForSong&&window.apiJson)
+      payload=await window.apiJson(window.lyricEndpointForSong(song),{timeoutMs:10000}).catch(()=>null);
+    return window.parseLyricResponseToOriginalState?.(song,payload)?.lines||[];
+  }
+  batch.onclick=()=>startExport(true);
+  exportButton.onclick=()=>startExport(false);
+  async function startExport(all){
     if(job){job.abort();status.textContent='正在取消…';return;}
     if(!enabled)return;
     const song=window.playQueue?.[window.currentIdx],a=window.audio;
@@ -1812,39 +1894,76 @@
     if(!song||!url||!Number.isFinite(a?.duration)||a.duration<=0){
       status.textContent='请先加载一首完整歌曲';return;
     }
+    const queue=all?[...window.playQueue]:[song];
+    if(all&&!window.confirm('按队列顺序导出 '+queue.length+' 首完整歌曲？不可读取的歌曲会跳过。'))return;
+    const start=all?0:field('start').valueAsNumber||0;
+    const end=all||!field('end').value?null:field('end').valueAsNumber;
+    if(start<0||start>=a.duration||end!==null&&(!Number.isFinite(end)||end<=start)){
+      status.textContent='请检查片段起止时间';return;
+    }
+    const native=quality.selectedIndex===4;
+    const profile=native?[...['width','height','fps','rate'].map(k=>Number(field(k).value)),field('codec').value]:profiles[quality.selectedIndex];
+    if(native&&Array.from(custom.querySelectorAll('input')).some(i=>!i.value||!i.reportValidity()))return;
     job=new AbortController();
     const {signal}=job;
-    quality.disabled=true;meter.value=0;meter.hidden=false;
+    advanced.disabled=quality.disabled=true;meter.value=0;meter.hidden=false;openFolder.hidden=true;
     label.textContent='取消导出';
     status.textContent='正在读取音频…';
     try{
-      const title=song.name||song.title||'FlowLyrics';
-      const lines=structuredClone((window.lyricsLines||[]).filter(v=>v&&!window.isNoLyricText?.(v.text)));
-      const result=await encodeSong(url,{title,artist:song.artist,lines,offset:timingOffset(),options:{...settings},points,
-        profile:profiles[quality.selectedIndex],beats:Array.from(playbackBeats()||[],b=>{
-          if(typeof b==='number')return b;
-          const {time,strength,impact,low,body,snap}=b;
-          return {time,strength,impact,low,body,snap};
-        })},signal);
-      signal.throwIfAborted();
-      if(result.saved){
-        status.textContent='已保存 '+(result.size/1e6).toFixed(1)+' MB · 下载 / FlowLyrics / '+result.saved;
-        window.showToast?.('MV 已保存到下载目录的 FlowLyrics 文件夹');
-        return;
+      const snapshot=structuredClone(saved),currentLines=structuredClone(window.lyricsLines||[]),currentOffset=timingOffset();
+      const currentBeats=playbackBeats(),skips=[];
+      for(const [index,item] of queue.entries()){
+        signal.throwIfAborted();
+        const title=item.name||item.title||'FlowLyrics';
+        batchLabel=all?(index+1)+' / '+queue.length+' · '+title+' · ':'';
+        status.textContent=batchLabel+'正在读取音频…';meter.value=0;
+        let art;
+        try{
+          const local=snapshot.songs[songKey(item)];
+          const options={...(local?.options||snapshot.global)};
+          const input=item===song?url:item.localUrl||await window.fetchBeatPrefetchAudioUrl?.(item);
+          if(!input)throw Error('Missing audio');
+          const lyrics=item===song?currentLines:await queuedLyrics(item);
+          const lines=lyrics.filter(v=>v&&!window.isNoLyricText?.(v.text));
+          const offset=item===song?currentOffset:window.getLyricTimingOffsetForSong?.(item)||0;
+          const cacheKey=item.localKey?window.localBeatDiskKey?.(item.localKey,'mr'):window.beatMapSongKey?.(item);
+          const map=item===song?null:await window.readBeatDiskCache?.(cacheKey);
+          const pulses=item===song?currentBeats:map?.cameraBeats||map?.beats;
+          if(options.record)art=await coverBitmap(item);
+          signal.throwIfAborted();
+          const result=await encodeSong(input,{title,artist:item.artist,lines,offset,options:{...options,art},
+            points:local?.points,profile,start,end,beats:Array.from(pulses||[],b=>{
+              if(typeof b==='number')return b;
+              const {time,strength,impact,low,body,snap}=b;
+              return {time,strength,impact,low,body,snap};
+            })},signal);
+          signal.throwIfAborted();
+          if(result.saved){
+            openFolder.hidden=false;
+            status.textContent='已保存 '+(result.size/1e6).toFixed(1)+' MB · '+result.saved;
+            if(!all)window.showToast?.('MV 已保存');
+            continue;
+          }
+          const link=document.createElement('a');
+          link.download=title.replace(/[\\/:*?"<>|]/g,'_').slice(0,100)+' - FlowLyrics.'+result.ext;
+          link.href=URL.createObjectURL(result.blob);
+          document.body.append(link);
+          link.click();link.remove();
+          setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+          status.textContent='已发起保存 · '+(result.blob.size/1e6).toFixed(1)+' MB · '+link.download;
+          if(!all)window.showToast?.('MV 已生成，请查看下载或保存窗口');
+        }catch(error){
+          if(!all||signal.aborted)throw error;
+          skips.push(title);
+        }finally{art?.close();}
       }
-      const link=document.createElement('a');
-      link.download=title.replace(/[\\/:*?"<>|]/g,'_').slice(0,100)+' - FlowLyrics.'+result.ext;
-      link.href=URL.createObjectURL(result.blob);
-      document.body.append(link);
-      link.click();link.remove();
-      setTimeout(()=>URL.revokeObjectURL(link.href),60000);
-      status.textContent='已发起保存 · '+(result.blob.size/1e6).toFixed(1)+' MB · '+link.download;
-      window.showToast?.('MV 已生成，请查看下载或保存窗口');
+      if(all)status.textContent=(native?'已保存 ':'已发起下载 ')+(queue.length-skips.length)+' / '+queue.length+
+        (skips.length?' · 未完成 '+skips.join('、'):'');
     }catch(err){
       status.textContent=signal.aborted?'已取消导出':(err.userMessage||'导出失败，请尝试本地音频或检查编码支持');
       if(!signal.aborted)console.warn('FlowLyrics export',err.name);
     }finally{
-      job=null;quality.disabled=false;meter.hidden=true;label.textContent='一键导出 MV';
+      job=null;batchLabel='';advanced.disabled=quality.disabled=false;meter.hidden=true;label.textContent='一键导出 MV';
     }
   };
   async function encodeSong(url,options,signal){
@@ -1855,15 +1974,19 @@
     status.textContent='正在解码音频…';
     const audio=await new OfflineAudioContext(2,1,48000).decodeAudioData(bytes);
     signal.throwIfAborted();
-    const pcm=Array.from({length:Math.min(2,audio.numberOfChannels)},(_,i)=>audio.getChannelData(i));
-    const task={...options,pcm,sampleRate:audio.sampleRate};
+    const from=Math.round(options.start*audio.sampleRate);
+    const to=options.end==null?audio.length:Math.min(audio.length,Math.round(options.end*audio.sampleRate));
+    if(from>=to)throw Object.assign(Error(),{userMessage:'导出片段超出音频时长'});
+    const pcm=Array.from({length:Math.min(2,audio.numberOfChannels)},(_,i)=>
+      from||to<audio.length?audio.getChannelData(i).slice(from,to):audio.getChannelData(i));
+    const task={...options,pcm,start:from/audio.sampleRate,total:audio.duration,sampleRate:audio.sampleRate};
     status.textContent='正在准备编码器…';
     if(scriptUrl&&typeof Worker==='function'&&typeof OffscreenCanvas==='function'){
       const result=await backgroundMovie(task,signal);
       if(result)return result;
     }
     signal.throwIfAborted();
-    if(task.profile[2]===120)throw Object.assign(Error(),{userMessage:'后台线程不可用，无法启动 NVENC'});
+    if(task.profile[4])throw Object.assign(Error(),{userMessage:'后台线程不可用，无法启动 NVENC'});
     return renderMovie(task,signal,showProgress);
   }
   function backgroundMovie(task,signal){
@@ -1872,7 +1995,7 @@
       try{worker=new Worker(scriptUrl,{name:'FlowLyrics export'});}
       catch{return resolve(null);}
       let started=false,channel;
-      const native=task.profile[2]===120;
+      const native=!!task.profile[4];
       const tag='flowlyrics-nvenc-v1',id=native?crypto.randomUUID():null;
       const timeout=setTimeout(()=>finish(null),8000);
       const cancel=()=>finish(null,signal.reason);
@@ -1927,12 +2050,13 @@
     return {target:new media.StreamTarget(stream,{chunked:true,chunkSize:4*1024*1024}),
       file:ext=>new Blob(parts,{type:'video/'+ext})};
   }
-  async function renderNative({title,artist,lines,offset,beats,pcm,port,options,points},progress){
-    const surface=new OffscreenCanvas(2560,1440),renderer=createRenderer(surface);
+  async function renderNative({title,artist,lines,offset,beats,pcm,port,options,points,profile,start:origin,total},progress){
+    const [width,height,fps]=profile;
+    const surface=new OffscreenCanvas(width,height),renderer=createRenderer(surface);
     const ctx=surface.getContext('2d');
-    const samples=pcm[0].length,frames=Math.ceil(samples/400);
-    const movie=schedule(lines,title,artist,samples/48000,options,points,beats);
-    renderer.resize(2560,1440);
+    const samples=pcm[0].length,frames=Math.ceil(samples*fps/48000);
+    const movie=schedule(lines,title,artist,total,options,points,beats);
+    renderer.resize(width,height);
     function send(data,timeout=120000){
       return new Promise((resolve,reject)=>{
         const fail=message=>reject(Object.assign(Error(),{userMessage:message}));
@@ -1945,7 +2069,7 @@
       });
     }
     await send(null,8000);
-    await send({title,samples,channels:pcm.length});
+    await send({title,samples,channels:pcm.length,profile});
     for(let start=0;start<samples;start+=48000){
       const n=Math.min(48000,samples-start),data=new Float32Array(n*pcm.length);
       for(let j=0;j<n;j++)for(let c=0;c<pcm.length;c++)data[j*pcm.length+c]=pcm[c][start+j];
@@ -1954,10 +2078,10 @@
     const began=performance.now(),bins=new Uint8Array(1024);
     let last=began-300,pending=null;
     for(let i=0;i<frames;i++){
-      const raw=i/120;
-      fillWave(bins,pcm,i*400);
+      const raw=origin+i/fps;
+      fillWave(bins,pcm,Math.round(i*48000/fps));
       renderer.draw(movie,lyricTime(raw,offset,movie.modes.delay),bins,raw,beats,48000);
-      const pixels=ctx.getImageData(0,0,2560,1440).data;
+      const pixels=ctx.getImageData(0,0,width,height).data;
       // Draw the next frame while FFmpeg drains the last one. Never queue
       // a whole sequence of uncompressed 14 MiB frames in the player.
       if(pending)await pending;
@@ -1992,7 +2116,7 @@
     const mp4=videoCodec==='avc',ext=mp4?'mp4':'webm';
     const surface=newSurface(),renderer=createRenderer(surface);
     renderer.resize(width,height);
-    const movie=schedule(lines,title,artist,seconds,task.options,task.points,beats);
+    const movie=schedule(lines,title,artist,task.total,task.options,task.points,beats);
     const sink=movieSink(media),target=sink.target;
     const output=new media.Output({target,format:mp4?new media.Mp4OutputFormat({fastStart:false}):new media.WebMOutputFormat()});
     const video=new media.CanvasSource(surface,{codec:videoCodec,bitrate});
@@ -2015,7 +2139,8 @@
           try{await sound.add(chunk);}finally{chunk.close();}
         }
         fillWave(bins,pcm,start);
-        renderer.draw(movie,lyricTime(raw,offset,movie.modes.delay),bins,raw,beats,sampleRate);
+        const clock=task.start+raw;
+        renderer.draw(movie,lyricTime(clock,offset,movie.modes.delay),bins,clock,beats,sampleRate);
         await video.add(raw,Math.min(1/fps,seconds-raw));
         const now=performance.now();
         if(now-last>=250){
@@ -2135,14 +2260,21 @@
     }
   }
   let pending,lastPaint=-Infinity;
-  function frame(now){
+  function frame(){
     pending=undefined;
     if(!enabled||failed)return;
     const fps={eco:30,balanced:60,high:120,ultra:60}[settings.performance];
-    if(now-lastPaint>=1000/fps-.8||window.audio?.paused||document.hidden){
-      update();lastPaint=now;
+    const interval=1000/fps,now=performance.now();
+    if(now-lastPaint>=interval-.45||window.audio?.paused||document.hidden){
+      update();
+      lastPaint=now-lastPaint>interval*2||window.audio?.paused?now:lastPaint+interval;
     }
-    if(!failed)pending=requestAnimationFrame(frame);
+    if(failed)return;
+    // Keep a separate clock for high refresh displays when Chromium groups
+    // animation callbacks into bursts. Draw only on new media timestamps.
+    if(fps===120&&!document.hidden&&!window.audio?.paused&&view==='player'){
+      pending=setTimeout(frame,Math.max(1,lastPaint+interval-performance.now()-.35));
+    }else pending=requestAnimationFrame(frame);
   }
   syncGrid();visible(false);
   if(saved.enabled===true)selectMode(true);

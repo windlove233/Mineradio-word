@@ -3,6 +3,8 @@
 !/README.md
 !/LICENSE
 !/install.ps1
+!/FlowLyrics.cmd
+!/package.ps1
 !/flowlyrics.js
 !/flowlyrics-nvenc.cjs
 !/flowlyrics-media.js
@@ -10,3 +12,8 @@
 !/tests/
 !/tests/*.cjs
 !/tests/*.js
+!/tests/*.ps1
+!/RELEASE.md
+!/.github/
+!/.github/workflows/
+!/.github/workflows/release.yml
