@@ -65,7 +65,7 @@
     theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,switchSpeed:100,follow:'line',popSpeed:100,camera:100,
     dissolve:100,frequency:24,adaptive:true,grain:100,light:100,performance:'balanced',gpu:false};
   const choices={
-    follow:{line:'整句 · 原版',word:'逐词跟随',char:'逐字跟随'},
+    follow:{line:'整句 · 原版',word:'逐词跟随'},
     theme:{origin:'初始',paper:'纸白',memory:'回忆',cinema:'胶片',midnight:'午夜',mist:'雾'},
     font:{auto:'场景字体',sans:'黑体',serif:'宋体',mono:'等宽'},
     performance:{eco:'节能 · 1080p30',balanced:'均衡 · 1080p60',high:'高画质 · 1440p120',ultra:'极致 · 2160p60'}
@@ -77,7 +77,7 @@
   function sanitize(input){
     const result={...defaults};
     for(const key of Object.keys(defaults)){
-      const value=input?.[key];
+      const value=key==='follow'&&input?.follow==='char'?'word':input?.[key];
       if(ranges[key]){
         if(Number.isFinite(value))result[key]=clamp(Math.round(value),...ranges[key]);
       }else if(choices[key]){
@@ -154,12 +154,22 @@
         }while(i<end);
       }
     }
+    for(const [i,event] of events.entries()){
+      const before=events[i-1],after=events[i+1];
+      event.fromLines=event.scene==='scope'&&before?.scene==='lines';
+      event.toLines=event.scene==='scope'&&after?.scene==='lines';
+      event.toScope=event.scene==='lines'&&after?.scene==='scope';
+      event.fromScope=event.scene==='lines'&&before?.scene==='scope';
+    }
     return events;
   }
   function schedule(lines,title,artist,duration,options,points=[],beats=[]){
     const saved=new Map(),base=plan(lines,title,artist,duration,options,beats);
     const list=markers(points).filter(p=>base.modes[p.scene]!==false);
     const automatic=plates(base,beats);
+    if(base.modes.lines&&base.modes.depth&&base.modes.follow==='word'){
+      base.ink=inkPlan(lines,title,artist,duration,{...base.modes,depth:false},beats);
+    }
     if(!list.length&&!automatic.length)return base;
     base.at=(time,clock=time)=>{
       let mark=list.findLast(p=>p.time<=time);
@@ -282,8 +292,99 @@
     }
     return units;
   }
+  function inkSteps(v,modes){
+    // Offset ranges stay in UTF-16, including emoji and combining marks.
+    const steps=[];
+    const parts=words?words.segment(v.text):v.text.matchAll(/[\p{L}\p{N}']+|[^\s]/gu);
+    let prefix;
+    for(const part of parts){
+      const text=part.segment??part[0],start=part.index,end=start+text.length;
+      if(!text.trim())continue;
+      if(part.isWordLike===false&&!/\p{Extended_Pictographic}/u.test(text)){
+        if(!steps.length||/^[“‘「『（(【《]$/u.test(text))prefix??=start;
+        else if(prefix==null)steps.at(-1).end=end;
+        continue;
+      }
+      steps.push({start:prefix??start,end});
+      prefix=undefined;
+    }
+    if(!steps.length)steps.push({start:0,end:v.text.length});
+    steps.at(-1).end=v.text.length;
+    // Multiple syllables of a lexical word share its first sung onset.
+    // A single timestamp covering several words is subdivided only locally.
+    const anchors=[];
+    for(const word of v.words){
+      const i=steps.findIndex(s=>s.end>word.c0&&s.start<word.c1);
+      if(i<0||i<=anchors.at(-1)?.i||word.t>=v.t+v.span)continue;
+      const time=clamp(word.t-v.t,anchors.at(-1)?.time||0,v.span);
+      anchors.push({i,time,d:Math.max(0,Number(word.d)||0),until:word.c1});
+    }
+    if(!anchors.length||anchors[0].i>0)anchors.unshift({i:0,time:0,d:0});
+    for(const [n,a] of anchors.entries()){
+      const next=anchors[n+1],end=next?.i??steps.length;
+      const available=(next?.time??(v.lineDuration>0?Math.min(v.span,v.lineDuration):v.span))-a.time;
+      const covered=a.until>=steps[end-1].end;
+      const span=Math.max(0,Math.min(available,covered&&a.d?a.d:available));
+      const weights=steps.slice(a.i,end).map(s=>Math.sqrt(Math.min(8,chars(v.text.slice(s.start,s.end)).length)));
+      const total=weights.reduce((x,y)=>x+y,0);
+      let elapsed=0;
+      for(let i=a.i;i<end;i++){
+        // Change the timing curve, never the source sentence boundaries.
+        steps[i].time=a.time+span*Math.pow(elapsed/total,Math.sqrt(modes.popSpeed/100));
+        elapsed+=weights[i-a.i];
+      }
+    }
+    // Each stop is a separate lyric cue. Keep coincident syllables together
+    // and leave the song's actual line and instrumental boundaries untouched.
+    const units=[];
+    for(const step of steps){
+      const text=v.text.slice(step.start,step.end);
+      const last=units.at(-1),t=v.t+Math.min(step.time,v.span-.001);
+      if(last&&(t-last.t-last.onset<.025||v.span-step.time<.025)){
+        last.text+=v.text.slice(last.end,step.end);last.end=step.end;
+      }else{
+        units.push({t:units.length?t:v.t,text,end:step.end,unit:true,
+          onset:units.length?0:t-v.t,translation:'',words:[],phrase:v});
+      }
+    }
+    return units;
+  }
+  // Use a separate timeline for the two ink strokes. Keep the source score
+  // (including all camera keys and cue indices) intact for every other scene.
+  function inkPlan(lines,title,artist,duration,modes,beats){
+    const rows=(lines||[]).map(v=>{
+      if(!v?.words?.length||typeof v.text!=='string')return v;
+      const leading=v.text.length-v.text.trimStart().length,text=v.text.trim();
+      const words=v.words.map(w=>({...w,c0:Math.max(0,w.c0-leading),c1:Math.min(text.length,w.c1-leading)}))
+        .filter(w=>w.c1>w.c0&&text.slice(w.c0,w.c1).trim()).sort((a,b)=>a.c0-b.c0||a.t-b.t);
+      return {...v,text,words};
+    });
+    const source=plan(rows,title,artist,duration,{...modes,depth:false,follow:'line'},beats);
+    if(source.cues[0].solo)return source;
+    const cues=source.cues.flatMap((v,line)=>v.cover?[{...v,line}]:
+      inkSteps(v,modes).map(unit=>({...unit,line,style:v.style,weight:v.weight,memory:v.memory})));
+    for(const [i,v] of cues.entries()){
+      const prev=cues[i-1];
+      if(v.unit){
+        v.span=Math.max(.001,(cues[i+1]?.t??(v.phrase.t+v.phrase.span))-v.t);
+        v.main=layout(v.text,[],v.t,v.span,false,v.style,modes);
+        v.sub=layout('',[],v.t,v.span,true,v.style,modes);
+        for(const g of v.main.glyphs)g.onset=v.onset;
+        v.extent=Math.max(1,...v.main.glyphs.map(g=>2*Math.abs(g.x)+g.font*g.w));
+        v.height=v.block=v.main.height;
+      }
+      v.dir=1;
+      const step=prev?.unit&&v.unit?Math.max(clamp(prev.span*112,25,180),(prev.extent+v.extent)*.5+12):180;
+      v.x=prev?prev.x+step:0;
+    }
+    const rail=wordRail(cues,beats,modes);
+    return {cues,rail,position:t=>rail.index(rail.distance(t)),duration,frames:[],modes,scopes:cues.filter(v=>v.scope)};
+  }
   function plan(lines,title,artist,duration,options={},beats=[]) {
     const modes={...defaults,...options};
+    if(modes.follow==='char')modes.follow='word';
+    if(modes.follow==='word'&&modes.lines&&!modes.depth)
+      return inkPlan(lines,title,artist,duration,modes,beats);
     const custom={sans:['"Segoe UI","Microsoft YaHei",sans-serif',faces[1]],serif:faces,mono:paperFaces}[modes.font];
     function typeset(v,style){
       v.style=custom||style;v.weight=modes.weight;
@@ -534,7 +635,81 @@
     const blue=smooth((phase-6)/1.55)*(1-smooth((phase-9.3)/2.6));
     return {memory,blue,paper:1-memory-blue};
   }
+  function wordLife(v,t){
+    const end=v.phrase.t+v.phrase.span;
+    const release=1-smooth((t-v.t-v.span)/Math.min(.85,v.span*1.45));
+    // A receding word must not read as part of the next translation.
+    return release*smooth((end-t)/Math.min(.16,(end-v.t-v.onset)*.28));
+  }
+  function railPoint(x){
+    return {x,y:21*sin(x*.005)+8*sin(x*.009),z:500+32*cos(x*.0055)};
+  }
+  // Round velocity changes with the integral of smoothstep. Symmetric
+  // support keeps the shot seekable without accumulating playback state.
+  function wordRail(cues,beats,modes){
+    const knots=[];
+    for(const [i,v] of cues.entries()){
+      const time=v.t+(v.onset||0);
+      v.rail=true;Object.assign(v,railPoint(v.x));
+      knots.push({time,x:v.x});
+      if(!cues[i+1])knots.push({time:v.t+v.span,x:v.x+Math.min(95,v.span*65)});
+    }
+    const radius=.58;
+    let previous=0;
+    for(let i=0;i<knots.length;i++){
+      const a=knots[i],b=knots[i+1];
+      a.incoming=previous;
+      previous=b?(b.x-a.x)/Math.max(.001,b.time-a.time):0;
+      a.change=previous-a.incoming;
+    }
+    function distance(t){
+      let lo=0,hi=knots.length;
+      while(lo<hi){
+        const mid=(lo+hi)>>1;
+        if(knots[mid].time<t-radius)lo=mid+1;else hi=mid;
+      }
+      const start=knots[lo];
+      if(!start)return knots.at(-1).x;
+      let x=start.x+(t-start.time)*start.incoming;
+      for(let i=lo;i<knots.length;i++){
+        const a=knots[i],q=(t-a.time+radius)/(2*radius);
+        if(q<=0)break;
+        x+=a.change*radius*q*q*q*(2-q);
+      }
+      return x;
+    }
+    function index(x){
+      let lo=0,hi=cues.length-1;
+      if(x>=cues[hi].x)return hi+(x-cues[hi].x)/258;
+      if(x<0)return x/258;
+      while(hi-lo>1){
+        const mid=(lo+hi)>>1;
+        if(cues[mid].x<=x)lo=mid;else hi=mid;
+      }
+      return lo+(x-cues[lo].x)/(cues[hi].x-cues[lo].x);
+    }
+    // Warp time inside each beat, keeping both endpoints fixed. Velocity
+    // peaks on the downbeat and never reverses, even across tempo changes.
+    function tip(t,offset,w,grey){
+      const clock=t-offset;
+      let warp=0;
+      if(modes.adaptive&&beats?.length>1){
+        const i=clamp(floor(danceBeat(beats,clock)),0,beats.length-2);
+        const at=j=>beats[j].time??beats[j];
+        const period=at(i+1)-at(i);
+        if(period>0)warp=Math.min(period,1.2)*(grey?.043:.067)*sin(2*Math.PI*(clock-at(i))/period);
+      }
+      const lead=Math.min(w,620)*(grey?.135:.21);
+      return index(distance(t+(grey?.19:.34)+warp)+lead);
+    }
+    return {distance,index,tip};
+  }
   function point(cues,u) {
+    if(cues[0].rail){
+      const i=clamp(floor(u),0,cues.length-1),a=cues[i];
+      const x=a.x+(u-i)*(u<0||!cues[i+1]?258:cues[i+1].x-a.x);
+      return railPoint(x);
+    }
     const last=cues.length-1;
     if(u<0||u>=last){
       const i=u<0?0:last,a=cues[i];
@@ -553,7 +728,7 @@
   function trail(cues,u,grey=false) {
     const p=point(cues,u);
     const i=clamp(floor(u),0,cues.length-1),a=cues[i],b=cues[i+1]||a;
-    if(a.unit&&b.unit){
+    if(a.rail||(a.unit&&b.unit)){
       // Parameterise the waves by distance so a flurry of tiny stops does
       // not compress a whole sentence's worth of curves under every letter.
       const q=p.x*.025;
@@ -595,6 +770,16 @@
   }
   function pose(score,t) {
     const u=score.position(t),p=point(score.cues,u);
+    if(score.rail){
+      const v=score.cues.findLast(v=>v.t<=t)||score.cues[0];
+      const phrase=v.phrase||v;
+      const phase=v.line+clamp((t-phrase.t)/phrase.span);
+      const palette=scenes(phase);
+      const motion=score.modes.camera/100;
+      p.z-=465+motion*9*cos(t*.61);
+      p.y+=motion*3*sin(t*.53);
+      return {...p,u,roll:0,palette,album:palette.memory};
+    }
     const solo=score.cues[0].solo;
     const here=score.cues[clamp(floor(u),0,score.cues.length-1)];
     const phase=here.unit?here.line+clamp((t-here.phrase.t)/here.phrase.span):u;
@@ -620,8 +805,13 @@
     const edge=Math.max(Math.abs(x)/(w*.5),Math.abs(y)/(h*.5));
     return mix(1.68,.24,smooth((edge-.64)/.57));
   }
-  function camera(score,t,w=496,h=310){
+  function camera(score,t,w=496,h=310,offset=0){
     const cam=pose(score,t),hz=40;
+    if(score.rail){
+      cam.head=score.rail.tip(t,offset,w,false);
+      cam.echo=score.rail.tip(t,offset,w,true);
+      return cam;
+    }
     const frame=clamp(t,0,score.cues.at(-1).t+12)*hz;
     let cache=score.tips;
     if(!cache||cache.w!==w||cache.h!==h)
@@ -686,6 +876,16 @@
     const travel=score.modes.lines?smooth((time-.48)/1.53):smooth(time/1.36);
     return {cue,age,ready,travel,entering,mix:travel};
   }
+  // Only morph on the side of a break that actually borders the ink.
+  // A depth group or another interlude keeps its own direct dissolve.
+  function sceneScope(score,t,part){
+    if(!part)return scopeAt(score,t);
+    if(part.scene==='lines')return part.toScope?scopeAt(score,t):null;
+    if(part.scene!=='scope')return null;
+    const morph=scopeAt(score,t);
+    if(morph&&(morph.entering?part.fromLines:part.toLines))return morph;
+    return {cue:score.cues.findLast(v=>v.cover&&v.t<=t)||score.cues[0],mix:1};
+  }
   function scopeCamera(cam,part,w){
     if(!part?.travel)return cam;
     const p=part.travel;
@@ -720,7 +920,7 @@
       });
     }
     const grey=b===2,tip=grey?cam.echo:cam.head;
-    const rear=cam.u-3.8-w/258,points=[];
+    const rear=cues[0].rail?rearLimit(cues,cam,w,h):cam.u-3.8-w/258,points=[];
     for(let j=0;j<=480;j++){
       const q=(j-240)/240;
       const u=cam.u+(q<0?(cam.u-rear)*q*(.25+.75*q*q):(tip-cam.u)*q);
@@ -911,7 +1111,7 @@
   }
   const lyricTime=(raw,offset=0,delay=100)=>Math.max(0,raw+offset-delay/1000);
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={preferences,sanitize,markers,songKey,schedule,scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={wordLife,sceneScope,preferences,sanitize,markers,songKey,schedule,scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   // Run the same scene code in a dedicated worker when WebCodecs is available.
@@ -1081,7 +1281,7 @@
         let points=[at(rear)],last=0;
         for(let n=floor(rear*grid)+1;n<=Math.ceil(tip*grid);n++){
           const u=Math.min(tip,n/grid);
-          const fade=smooth((u-cam.u+3.8+width/scale/258)/1.16);
+          const fade=smooth((cues[0].rail?u-rear:u-cam.u+3.8+width/scale/258)/1.16);
           const opacity=Math.round(fade*18)/18;
           points.push(at(u,u===tip?undefined:n));
           if(opacity!==last||u===tip){
@@ -1348,9 +1548,9 @@
       const normal=(1-.81*defocus)*(1-smooth((offset-.64)/.29));
       const held=echo*clamp(1-.34*past+.43*flash*smooth(past-1));
       if(v.unit){
-        if(age<v.onset||past>2.8)return;
+        if(age<v.onset||(v.rail?age>v.span+.85:past>2.8))return;
         const focus=smooth((age-v.span)/Math.min(.34,v.span*.65))*smooth(offset/1.25);
-        const fade=(1-.7*focus)*(1-smooth((past-1.65)/1.15));
+        const fade=(1-.7*focus)*(v.rail?wordLife(v,t):1-smooth((past-1.65)/1.15));
         ctx.save();ctx.translate(p.x,p.y);ctx.scale(p.k,p.k);
         ctx.fillStyle=ink;
         lettering(v,age,flow*fade,focus,0);
@@ -1795,7 +1995,9 @@
         ?base.at(mark.time-.001,t-age-.001):null;
       const span=(prior?.frame ? 1.1 : mark?.scene==='plain' ? .44 : selected.plate||prior?.plate ? 1.1 :
         selected.frame ? .78 : .44)*amount;
-      const overlap=prior&&age<span;
+      const continuous=prior?.score===selected.score&&
+        ((prior?.part?.toScope&&selected.part?.fromLines)||(prior?.part?.toLines&&selected.part?.fromScope));
+      const overlap=prior&&!continuous&&age<span;
       if(overlap){
         // Lock the outgoing group, not its clock. Both cameras keep moving.
         paint(prior,prior.frame?t:Math.max(0,t-age-.001),bins,rawTime,beats,rate);
@@ -1812,7 +2014,51 @@
         ctx.drawImage(dissolveLayer,0,0);ctx.restore();
       }
     }
+    // One typeset translation per source phrase, independent of word focus.
+    const captions=new WeakMap();
+    function inkCaption(v,t){
+      const age=t-v.t;
+      if(age<=0||age>=v.span)return;
+      const enter=smooth(age/Math.min(.32,v.span*.24));
+      const leave=smooth((v.span-age)/Math.min(.25,v.span*.21));
+      const text=v.translation,wide=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text);
+      const face=look.font==='auto'?'"Segoe UI","Microsoft YaHei",sans-serif':v.style[1];
+      const size=(wide?10.3:11)*look.size/100;
+      const limit=Math.min(width*.77,scale*346);
+      ctx.save();
+      ctx.font=v.weight+' 100px '+face;
+      ctx.letterSpacing=((wide?14:3)+look.spacing)+'px';
+      ctx.textAlign='center';ctx.textBaseline='middle';
+      let block=captions.get(v);
+      if(!block||block.width!==width||block.height!==height){
+        const measure=line=>ctx.measureText(line).width;
+        const full=measure(text),max=limit*100/(scale*size);
+        let lines=[text],span=full;
+        if(full>max){
+          // Balance the two rows at a word boundary, preferring punctuation.
+          const parts=words?words.segment(text):text.matchAll(/\S+/gu);
+          let best=Infinity;
+          for(const {index} of parts){
+            if(!index||index<text.length*.18||index>text.length*.82)continue;
+            const a=text.slice(0,index).trim(),b=text.slice(index).trim();
+            if(!a||!b||/^[，。！？、；：…,.!?;:’”）]/u.test(b)||/[“‘（]$/u.test(a))continue;
+            const largest=Math.max(measure(a),measure(b));
+            const cost=largest-(/[，。！？、；：,.!?;:]$/u.test(a)?full*.05:0);
+            if(cost<best){best=cost;lines=[a,b];span=largest;}
+          }
+        }
+        const px=Math.min(size*scale,limit*100/Math.max(1,span),height*(lines.length===1?.043:.032));
+        block={width,height,lines,px};captions.set(v,block);
+      }
+      const {lines,px}=block;
+      ctx.setTransform(px/100,0,0,px/100,width*.5,height*.742+px*.19*(1-enter));
+      ctx.globalAlpha=.83*enter*leave;
+      ctx.fillStyle='#33464a';
+      lines.forEach((line,i)=>ctx.fillText(line,0,(i-(lines.length-1)*.5)*142));
+      ctx.restore();
+    }
     function paint({score,mark,plate,frame,part},t,bins,rawTime,beats,rate){
+      if(score.ink&&!frame&&!plate&&(!part||part.scene==='lines'||part.scene==='scope'))score=score.ink;
       look=score.modes;
       let caption=1;
       const cue=score.cues.findLast(v=>v.t<=t)||score.cues[0];
@@ -1828,7 +2074,8 @@
         transition(shot,{album:0,palette:{blue:0,paper:1}});
         ctx.restore();
       }else render(score,t,bins,rawTime,beats,rate,part);
-      if(cue.unit&&cue.phrase.translation&&(plate==='tide'||!plate&&!cue.plain)&&(!frame||t<frame.end)){
+      if(cue.rail&&cue.unit&&cue.phrase.translation&&!plate&&!frame)inkCaption(cue.phrase,t);
+      else if(cue.unit&&cue.phrase.translation&&(plate==='tide'||!plate&&!cue.plain)&&(!frame||t<frame.end)){
         const v=cue.phrase,age=t-v.t;
         ctx.save();ctx.setTransform(scale,0,0,scale,width/2,height*.84);
         const fit=Math.min(1,width/scale*.78/v.extent);
@@ -1886,8 +2133,7 @@
       }
     }
     function render(score,t,bins,rawTime,beats,rate,part){
-      const scope=!part?scopeAt(score,t):part.scene==='scope'
-        ?{cue:score.cues.findLast(v=>v.cover&&v.t<=t)||score.cues[0],mix:1}:null;
+      const scope=sceneScope(score,t,part);
       if(scope?.mix===1){
         // No camera, projected trails or lyric backgrounds in the sustained shot.
         fixedStock(rawTime);
@@ -1916,7 +2162,7 @@
         }else trace=null;
         return;
       }
-      const cam=scopeCamera(camera(score,t,width/scale,height/scale),scope,width/scale);
+      const cam=scopeCamera(camera(score,t,width/scale,height/scale,t-rawTime),scope,width/scale);
       ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
       const {memory,blue}=cam.palette;
       const wash=ctx.createLinearGradient(0,0,0,height);
@@ -1948,7 +2194,7 @@
       if(flow>0){
         ctx.save();
         if(!scope)drawTrail(score.cues,cam,flow);
-        const i=floor(cam.u),level=energy(bins);
+        const i=score.rail?score.cues.indexOf(current):floor(cam.u),level=energy(bins);
         for(let j=Math.max(0,i-3);j<=Math.min(score.cues.length-1,i+2);j++){
           const cue=score.cues[j];
           if(!cue.framed&&!cue.scope&&!cue.plain)drawCue(cue,j,cam,t,level,flow);
@@ -2286,7 +2532,7 @@
     lyricsBox.querySelector('[data-flow="popSpeed"]').parentElement.style.display=tracking?'':'none';
     lyricsBox.querySelector('[data-flow="reveal"]').parentElement.style.display=tracking?'none':'';
     lyricsBox.querySelector('[data-follow-help]').textContent=tracking?
-      '每个字或词独立占一个位置，镜头依次推进。优先对齐原词时间。':'切换到逐字或逐词跟随，可调节切词速度。';
+      '镜头平滑推进，优先跟随原曲词时间。普通歌词按句长估算。':'切换到逐词跟随，可调节切词速度。';
     const [verse,rest]=motionBox.querySelectorAll('small');
     verse.textContent=settings.tide?'归潮 · 暮色海岸，按完整乐句切换。':settings.lines&&settings.depth?'随乐句穿插两种场景。':
       settings.lines?'全程使用双线引导。':settings.depth?'全程使用空间运镜。':'纯白背景，居中显示歌词。';

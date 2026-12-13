@@ -234,18 +234,16 @@
    setFlow('follow','word');await tick();
    const wordShot=stage.toDataURL();
    check(!stage.hidden&&wordShot!==beforeStyle&&option('popSpeed').parentElement.style.display!=='none','follow word');
-   setFlow('follow','char');await tick();
-   const charShot=stage.toDataURL();
-   check(!stage.hidden&&charShot!==wordShot,'follow character');
+   check([...option('follow').options].map(o=>o.value).join(',')==='line,word','only line and word');
    setFlow('popSpeed','155');await tick();
-   check(stage.toDataURL()!==charShot,'character timing control');
+   check(stage.toDataURL()!==wordShot,'word timing control');
    audio.currentTime=3.3;await tick();audio.currentTime=1.5;await tick();
    setFlow('popSpeed','100');await tick();
-   check(stage.toDataURL()===charShot,'follow character after seek');
+   check(stage.toDataURL()===wordShot,'follow word after seek');
    option('lines').click();await tick();
-   check(!stage.hidden&&stage.toDataURL()!==charShot,'character tracking in depth');
+   check(!stage.hidden&&stage.toDataURL()!==wordShot,'word tracking in depth');
    option('lines').click();option('tide').click();await tick();
-   check(!stage.hidden&&stage.toDataURL()!==charShot,'character tracking in tide');
+   check(!stage.hidden&&stage.toDataURL()!==wordShot,'word tracking in tide');
    option('tide').click();setFlow('follow','line');await tick();
    check(stage.toDataURL()===beforeStyle,'restore original sentence');
    el('flow-remember').click();setFlow('theme','midnight');setFlow('size','120');await tick();
@@ -364,6 +362,21 @@
    check(!stage.hidden&&stage.toDataURL()!==interlude,'return from long instrumental break');
    audio.currentTime=10;await tick();
    check(stage.toDataURL()===interlude,'seek back into break');
+   // Force the multi-scene scheduler: the first rest is orbit, the second
+   // must still morph both ways, even when every word is a separate cue.
+   option('orbit').click();setFlow('follow','word');
+   window.lyricsLines=[{t:4,text:'Go now'},{t:19,text:'Back again'}];
+   await tick();
+   for(const [start,sign] of [[8.82,-1],[17.09,1]]){
+     const values=[];
+     for(let i=0;i<=8;i++){
+       audio.currentTime=start+1.53*i/8;await tick();
+       values.push(corner());
+     }
+     check((values[8]-values[0])*sign>110&&values.slice(1).every((v,i)=>
+       (v-values[i])*sign> -6&&Math.abs(v-values[i])<58),'scheduled word film exposure '+sign);
+   }
+   option('orbit').click();setFlow('follow','line');await tick();
    window.lyricsLines=['All these years','We were young','The road ahead','A quiet Sunday','A letter in my hand','I hear you calling','Take me home','To the river','We meet again','Before dawn','Where we began','Goodnight'].map((text,i)=>({
      t:i*1.66,text,translation:['那些年','我们还年轻','前方的路','安静的星期天','手中的信','我听见你的呼唤','带我回家','去河边','我们再相逢','天亮之前','故事开始的地方','晚安'][i]
    }));

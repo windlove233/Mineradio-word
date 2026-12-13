@@ -36,13 +36,12 @@ for(const popSpeed of [50,100,200]){
   assert.equal(new Set(song.cues.map(v=>v.x)).size,4);
   assert.ok(song.cues.every(v=>v.main.glyphs.every(g=>g.onset===0)));
   assert.ok(song.cues.every(v=>v.phrase.translation===timed[0].translation));
-  const letters=plan(timed,'','',4,{follow:'char',popSpeed}).cues;
-  assert.equal(letters.length,13);
-  assert.ok(letters[2].t>1&&letters[5].t<2);
-  assert.equal(letters[9].t,2.5);
+  const migrated=plan(timed,'','',4,{follow:'char',popSpeed});
+  assert.deepEqual(migrated.cues.map(v=>v.text),song.cues.map(v=>v.text));
 }
-const graphemeLine=plan([{t:0,text:'风🌙e\u0301 👩‍🚀'}],'','',3,{follow:'char'});
-assert.equal(graphemeLine.cues.length,4);
+const legacy=preferences({global:{follow:'char'},songs:{[key]:{options:{follow:'char'}}}});
+assert.equal(legacy.global.follow,'word');
+assert.equal(legacy.songs[key].options.follow,'word');
 const {camera}=require('../flowlyrics.js');
 const shotPlan=plan(timed,'','',4,{follow:'word'});
 const positions=shotPlan.cues.map(v=>camera(shotPlan,v.t).x);
@@ -54,7 +53,7 @@ const track3d=plan([...timed,{t:4,text:'下一行'}],'','',7,{follow:'word',line
 assert.deepEqual(track3d.frames[0].group.slice(0,4).map(v=>v.text),['I','watch','the','moon']);
 // The five slots are counted in source lines even when the close-up has
 // dozens of stops. Verify the projected composition and seek into its dissolve.
-for(const follow of ['word','char'])for(const count of [1,3,5,8]){
+for(const follow of ['word'])for(const count of [1,3,5,8]){
   const rows=Array.from({length:count},(_,i)=>({t:3*i,
     text:i===count-1?'And I watch as things play out like':i+' 风吹过长街，灯火慢慢亮起',
     translation:'Translation number '+i}));
@@ -80,7 +79,7 @@ for(const follow of ['word','char'])for(const count of [1,3,5,8]){
   assert.deepEqual(plan(rows,'','',end,{follow,lines:false,translation:false}).frames[0].overview.group.map(v=>v.translation),
     rows.slice(-5).map(()=>''));
 }
-const roll=plan(lines,'','',24,{follow:'char'});
+const roll=plan(lines,'','',24,{follow:'word'});
 assert.deepEqual(roll.frames.map(f=>[f.start,f.end]),plan(lines,'','',24).frames.map(f=>[f.start,f.end]));
 for(const f of roll.frames){
   assert.ok(f.group.every(v=>Number.isFinite(v.plane.z)));
@@ -181,4 +180,62 @@ const dynamic=plan(lines,'','',24,{},beats),fixed=plan(lines,'','',24,{adaptive:
 assert.ok(dynamic.cues[8].motion>dynamic.cues[1].motion);
 assert.equal(fixed.cues[8].motion,fixed.cues[1].motion);
 assert.ok(plan(lines,'','',24,{reveal:false}).cues.every(v=>v.main.glyphs.every(g=>g.onset===0)));
+const {wordLife,sceneScope,trail}=require('../flowlyrics.js');
+const bilingual=plan([{t:0,text:'  “Hello,” hello!  月亮 🌙  ',translation:'第一句',words:[
+  {c0:3,c1:8,t:.3,d:.6},{c0:11,c1:16,t:1,d:.8},{c0:19,c1:20,t:2,d:.25},
+  {c0:20,c1:21,t:2.25,d:.25},{c0:22,c1:24,t:2.5,d:.5}]},
+  {t:3,text:"Can't stop",translation:'第二句',words:[{c0:0,c1:5,t:3,d:.12}]}],'','',5,{follow:'word',depth:false});
+assert.deepEqual(bilingual.cues.map(v=>v.text),['“Hello,”','hello!','月亮','🌙',"Can't",'stop']);
+assert.deepEqual(bilingual.cues.slice(0,5).map(v=>v.t+v.onset),[.3,1,2,2.5,3]);
+assert.ok(bilingual.cues.at(-1).t>3.8);
+for(const v of bilingual.cues)assert.equal(v.phrase.translation,v.t<3?'第一句':'第二句');
+assert.equal(wordLife(bilingual.cues[3],2.7),1);
+assert.equal(wordLife(bilingual.cues[3],3),0);
+const stress=Array.from({length:20},(_,i)=>({t:i*2,text:i%2?'I watch the moon':'风吹过长街，灯火慢慢亮起'}));
+const music=Array.from({length:80},(_,i)=>i*.5);
+const run=plan(stress,'','',40,{follow:'word',depth:false},music);
+let prior,velocity;
+for(let n=0;n<4800;n++){
+  const t=n/120,cam=camera(run,t);
+  assert.ok(cam.head>cam.echo&&cam.echo>cam.u&&cam.roll===0);
+  if(prior){
+    assert.ok(cam.head>=prior.head&&cam.echo>=prior.echo);
+    const dx=cam.x-prior.x;
+    assert.ok(dx>=0&&dx<2);
+    if(velocity!=null)assert.ok(Math.abs(dx-velocity)<.025);
+    velocity=dx;
+  }
+  prior=cam;
+}
+const steady=plan(Array.from({length:10},(_,i)=>({t:i,text:'Moon'})),'','',10,{follow:'word',depth:false},music);
+const pen=(t,k)=>trail(steady.cues,camera(steady,t,496,310,-.1)[k],k==='echo').x;
+for(const k of ['head','echo']){
+  const speed=t=>pen(t+.01,k)-pen(t-.01,k);
+  assert.ok(speed(3.9)>speed(4.15)*1.5);
+}
+for(const follow of ['line','word']){
+  for(const count of [15,20]){
+    const show=schedule([...stress.slice(0,count),{t:count*2+15,text:'Hello again'}],'','',count*2+19,{follow});
+    const cue=show.scopes[0],end=cue.t+cue.span;
+    const ink=show.ink||show;
+    const f=t=>sceneScope(ink,t,show.at(t).part)?.mix??0;
+    if(follow==='word'){
+      assert.ok(ink.rail);
+      assert.ok(show.frames.every(frame=>frame.group.every(v=>!v.rail)));
+      assert.deepEqual(ink.scopes.map(v=>v.t),show.scopes.map(v=>v.t));
+    }
+    assert.ok(show.frames.length);
+    if(count===20){
+      assert.equal(f(cue.t-1),0);
+      assert.ok(f(cue.t-.1)>0&&f(cue.t+.1)<1);
+      assert.ok(Math.abs(f(cue.t-.001)-f(cue.t+.001))<.003);
+    }else{
+      assert.ok(show.at(cue.t-.01).frame);
+      assert.equal(f(cue.t),1);
+    }
+    assert.equal(f(end-3),1);
+    assert.ok(f(end-1)>0&&f(end-1)<1);
+    assert.equal(f(end-.01),0);
+  }
+}
 console.log('PASS preferences, profiles, scene gates, timeline seeking, music response and typography');

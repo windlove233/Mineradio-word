@@ -1,8 +1,8 @@
-# FlowLyrics 1.1 · Mineradio 悬浮歌词
+# FlowLyrics 1.1.1 · Mineradio 悬浮歌词
 
 FlowLyrics 是为 Windows 版 [Mineradio](https://github.com/XxHuberrr/Mineradio-paused) 2.2.0 制作的非官方悬浮歌词扩展。播放歌曲时自动编排画面，切换歌曲后重新生成。当前版本面向主播放窗口。
 
-[下载 FlowLyrics 1.1.0 安装包](https://github.com/windlove233/Mineradio-word/releases/download/v1.1.0/FlowLyrics-1.1.0.zip) · [查看更新说明](https://github.com/windlove233/Mineradio-word/releases/tag/v1.1.0)
+[下载 FlowLyrics 1.1.1 安装包](https://github.com/windlove233/Mineradio-word/releases/download/v1.1.1/FlowLyrics-1.1.1.zip) · [查看更新说明](https://github.com/windlove233/Mineradio-word/releases/tag/v1.1.1)
 
 ## 使用
 
@@ -48,9 +48,9 @@ FlowLyrics 是为 Windows 版 [Mineradio](https://github.com/XxHuberrr/Mineradio
 | 间奏场景 | 黑胶唱片、示波器、星仪 | 从星仪开始，按乐段轮换 | 白底歌名与歌手 |
 
 - 悬浮歌词默认晚 0.1 秒显示，叠加 MR 原有的单曲偏移。播放和导出共用该时间设置，原版预设不受影响。
-- 在「视觉控制台 → 歌词 → 镜头跟随」选择整句、逐词或逐字。默认整句沿用原版。逐词或逐字时，每个词或字都像原来的一句歌词，独立占据路径上的下一个位置。镜头向前推进，之前的字词逐渐失焦、淡出。原曲的场景编排仍按整句计算，纯白模式始终整句显示。
-- 「切词速度」控制字词由虚到实的速度和无时间戳部分的节奏。已有的词时间优先，普通歌词按句长估算。相隔不足 25 毫秒的片段合并显示。
-- 逐字和逐词近景在下方保留整句译文。3D 拉远时按原句收拢，展示本段最后五句及对应译文。少于五句时显示本段全部歌词，关闭译文后只显示原文。
+- 在「视觉控制台 → 歌词 → 镜头跟随」选择整句（默认）或逐词。旧的逐字跟随配置会自动转为逐词。每个词沿空间轨迹独立浮现，镜头连续推进。纯白模式始终整句显示。
+- 「切词速度」调整浮现速度和无时间戳部分的节奏。优先使用原曲词时间，普通歌词按词长和句长估算。相隔不足 25 毫秒的片段合并显示。开启音乐自适应后，双线笔尖跟随节拍变速。
+- 逐词近景在下方保留整句译文。3D 拉远时按原句收拢，展示本段最后五句及对应译文。少于五句时显示本段全部歌词，关闭译文后只显示原文。
 - 「换句速度」独立控制句与句之间的过渡。两种速度范围均为 50% 至 200%，每档 5%，默认 100%。
 - 有逐词时间时，按原词的起始时间和持续时间绘制，延音时字距轻微舒展。
 - 普通 LRC 按行起点同步，行内显现由程序估算。MR 提供译文时显示第二行。
