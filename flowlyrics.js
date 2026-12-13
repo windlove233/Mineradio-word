@@ -61,7 +61,9 @@
     });
     return {glyphs:groups.flat(), height:rowSize*1.09*groups.length};
   }
-  function plan(lines,title,artist,duration) {
+  const defaults={lines:true,depth:true,record:true,scope:true,translation:true,delay:100};
+  function plan(lines,title,artist,duration,options={}) {
+    const modes={...defaults,...options};
     const sorted=(lines||[]).filter(v=>v && !v.fallback && Number.isFinite(v.t) &&
       v.t>=0 && typeof v.text==='string' && v.text.trim()).slice().sort((a,b)=>a.t-b.t);
     if(sorted.length===1&&/^(纯音乐|纯音乐请欣赏|暂无歌词|instrumental|no lyrics)$/i.test(
@@ -94,23 +96,32 @@
         cues.push(gap);
       }
     }
+    for(const v of cues){
+      if(!v.cover){
+        if(!modes.translation)v.translation='';
+        v.plain=!modes.lines&&!modes.depth;
+      }else{
+        v.scope=modes.scope&&(!modes.record||v.solo||!!v.scope);
+        v.plain=!modes.scope&&!modes.record;
+      }
+    }
     const count=cues.length;
     let direction=1,baseline=0;
     cues.forEach((v,i)=>{
       const span=Math.max(.05,(cues[i+1]?.t || (duration>v.t?duration:v.t+6))-v.t);
       v.span=span;
       const phase=i%12,prev=cues[i-1];
-      v.memory=!v.cover&&phase>=3&&phase<=6;
-      v.style=v.memory?memoryFaces:phase>=7&&phase<=10?faces:paperFaces;
+      v.memory=modes.lines&&!v.cover&&phase>=3&&phase<=6;
+      v.style=v.plain?faces:v.memory?memoryFaces:phase>=7&&phase<=10?faces:paperFaces;
       v.main=layout(v.text,v.words,v.t,span,false,v.style);
       v.sub=layout(v.translation,[],v.t,span,true,v.style);
-      v.thread=!!v.translation&&!v.cover&&!v.memory&&(i%3===0||phase===2);
+      v.thread=modes.lines&&!!v.translation&&!v.cover&&!v.memory&&(i%3===0||phase===2);
       v.gap=v.thread?13:1;
       if(v.thread){
         v.run=Math.max(...[v.main,v.sub].map(row=>row.glyphs.reduce((n,g)=>Math.max(n,Math.abs(g.x)+g.font*g.w/2),0)))+4;
       }
       v.height=v.main.height+(v.translation ? v.sub.height+v.gap : 0);
-      if(v.scope)v.height=0;
+      if(v.scope&&!v.solo)v.height=0;
       else if(v.cover){
         v.discSpace=v.solo&&v.height<69?108:72;
         v.height+=v.discSpace;
@@ -154,7 +165,18 @@
     // Shorter phrases can share a shot. Only the last five remain in the wide view.
     // Skip record cards and rapid fragments that would make the pan frantic.
     const frames=[];
-    for(let start=Math.min(7,Math.max(0,count-6));start+4<count;start++){
+    const depthOnly=modes.depth&&!modes.lines;
+    for(let start=depthOnly?0:Math.min(7,Math.max(0,count-6));modes.depth&&start<count;start++){
+      if(cues[start].cover)continue;
+      if(depthOnly){
+        const group=[];
+        while(group.length<8&&start+group.length<count&&!cues[start+group.length].cover)
+          group.push(cues[start+group.length]);
+        addFrame(group);
+        start+=group.length-1;
+        continue;
+      }
+      if(start+4>=count)break;
       const group=cues.slice(start,start+5);
       while(group.length<8&&start+group.length<count-1&&
             group.at(-1).t+group.at(-1).span-group[0].t<17){
@@ -165,6 +187,10 @@
       if(group.some(v=>v.cover||v.span<1.18))continue;
       // Leave enough time for the wide composition before the final fade.
       if(start+group.length===count&&duration&&group.at(-1).span<Math.min(1.5,duration*.08)+1)continue;
+      addFrame(group);
+      start+=23;
+    }
+    function addFrame(group){
       group.forEach(v=>{
         v.framed=true;
         v.style=memoryFaces;
@@ -173,7 +199,6 @@
         v.height=v.main.height+(v.translation?v.sub.height+v.gap:0);
       });
       frames.push({group,start:group[0].t,end:group.at(-1).t+group.at(-1).span});
-      start+=23;
     }
     // Fit before a cue is visible. These measurements stay fixed during playback.
     for(const v of cues){
@@ -198,7 +223,7 @@
         pt(bar[2]+x-stops[slot][0],bar[3]+y-stops[slot][1])]:null;
       v.plane={...pt(x,y),size:v.fit*unit,slot,unit,ends};
     });
-    return {cues,position,duration,frames,scopes:cues.filter(v=>v.scope)};
+    return {cues,position,duration,frames,modes,scopes:cues.filter(v=>v.scope)};
   }
   function scenes(u){
     const phase=((u%12)+12)%12;
@@ -332,15 +357,17 @@
   // Keep the scope uninterrupted on instrumental tracks.
   function scopeAt(score,t){
     const solo=score.cues[0];
-    if(solo.solo)return {cue:solo,mix:1};
+    if(solo.solo)return solo.scope?{cue:solo,mix:1}:null;
     const cue=score.scopes.find(v=>t>v.t-1.36&&t<v.t+v.span);
     if(!cue)return null;
     const age=t-cue.t,left=cue.span-age;
     // Clear the lens before the travelling shot. Reverse the stages on exit.
     const entering=age<cue.span/2;
-    const time=entering?age+1.36:left;
+    const time=entering?(cue.t===0?2.01:age+1.36):
+      (cue===score.cues.at(-1)?2.01:left);
     const ready=smooth(time/.48);
-    const travel=smooth((time-.48)/1.53);
+    // With no pen tips to prepare, dissolve directly into the incoming lyric.
+    const travel=score.modes.lines?smooth((time-.48)/1.53):smooth(time/1.36);
     return {cue,age,ready,travel,entering,mix:travel};
   }
   function scopeCamera(cam,part,w){
@@ -545,7 +572,7 @@
     return {...p,depth,size:p.k*plane.size,blur:Math.min(5,coc*3.8),
       visibility:smooth((depth-20)/55)};
   }
-  const lyricTime=(raw,offset=0)=>Math.max(0,raw+offset-.1);
+  const lyricTime=(raw,offset=0,delay=100)=>Math.max(0,raw+offset-delay/1000);
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
     module.exports={scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
@@ -805,7 +832,7 @@
       const inkColors=[[30,48,54],[32,33,37],[121,124,128]];
       ctx.save();
       for(const b of [2,0,1]){
-        const source=f<1?sourceTrace(b,score.cues,cam,w,h,bins,part.cue.dir,part.ready):null;
+        const source=f<1&&score.modes.lines?sourceTrace(b,score.cues,cam,w,h,bins,part.cue.dir,part.ready):null;
         const {level,out}=trace.bands[b],points=[];
         for(let j=0;j<out.length;j++){
           const u=j/(out.length-1);
@@ -817,7 +844,7 @@
           const y=shared+spread*(1-b)-own+sin(4*pi*u-b*1.7-beat*pi/2)*(6+level*5);
           points.push(scopePoint(source?.[j],f,w,h,u,112*Math.tanh(y*swell/112)));
         }
-        const opacity=open*mix([.86,.8,.6][b],.79+.15*level+.06*pulse,f);
+        const opacity=open*(score.modes.lines?1:f)*mix([.86,.8,.6][b],.79+.15*level+.06*pulse,f);
         const weight=mix([.79,.84,.64][b],[1.07,.89,.66][b],f);
         const rgb=colors[b].map((v,i)=>Math.round(mix(inkColors[b][i],v,smooth((f-.44)/.32))));
         ctx.strokeStyle='rgb('+rgb.join(',')+')';
@@ -1065,7 +1092,7 @@
       }
     }
     function framePaper(shot,t){
-      const phase=smooth((t-shot.group[0].t)/(shot.group.at(-3).t-shot.group[0].t));
+      const phase=smooth((t-shot.group[0].t)/Math.max(.1,(shot.group.at(-3)||shot.group.at(-1)).t-shot.group[0].t));
       const cx=width*(.5-.013*shot.x/180),cy=height*(.51-.012*shot.y/110);
       const glow=ctx.createRadialGradient(cx,cy,0,cx,cy,Math.hypot(width,height)*.62);
       glow.addColorStop(0,'#fffefe');
@@ -1111,6 +1138,32 @@
       ctx.fillStyle='#fffdfb';ctx.fillRect(0,0,width,height);
       ctx.restore();
     }
+    function plainPage(cue,t,bins){
+      ctx.setTransform(1,0,0,1,0,0);
+      ctx.globalAlpha=1;ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);
+      if(!cue)return;
+      ctx.save();
+      const disc=cue.cover&&!cue.plain&&!cue.scope;
+      const fit=Math.min(scale*1.25,width*.84/cue.extent,height*.78/(disc?cue.height:cue.block));
+      ctx.setTransform(fit,0,0,fit,width/2,height/2);
+      ctx.textAlign='center';ctx.textBaseline='middle';
+      ctx.fillStyle=ctx.strokeStyle=ink;
+      if(disc){
+        drawRecord(cue,t-cue.t,1,energy(bins));
+        ctx.translate(0,-cue.discSpace/2);
+      }
+      // Use the same measured line breaks, but show the whole sentence at once.
+      let top=-cue.block/2;
+      for(const [i,row] of [cue.main,cue.sub].entries()){
+        ctx.globalAlpha=i?.66:1;
+        for(const g of row.glyphs){
+          ctx.font=g.font+'px '+cue.style[i];
+          ctx.fillText(g.ch,g.x,top+g.y+g.font*.56);
+        }
+        top+=row.height+2;
+      }
+      ctx.restore();
+    }
     function draw(score,t,bins,rawTime,beats=playbackBeats(),rate=window.analyser?.context?.sampleRate||48000) {
       const scope=scopeAt(score,t);
       if(scope?.mix===1){
@@ -1121,6 +1174,26 @@
         drawScope(scope,rawTime,bins,beats,1,rate,score,null);
         filmGate(1);
         fadeOut(score,rawTime);
+        return;
+      }
+      const current=score.cues.findLast(v=>v.t<=t)||score.cues[0];
+      const lines=score.modes.lines&&!current?.plain;
+      if(!lines){
+        const shot=score.modes.depth?frameShot(score,t,width/scale,height/scale,beats,t-rawTime):null;
+        plainPage(current.framed||current.scope||t<current.t?null:current,t,bins);
+        if(shot)framePaper(shot,t);
+        ctx.setTransform(scale,0,0,scale,width/2,height*.485);
+        ctx.lineCap=ctx.lineJoin='round';ctx.textAlign='center';ctx.textBaseline='middle';
+        if(shot){
+          drawFrame(shot);
+          transition(shot,{album:0,palette:{blue:0,paper:1}});
+        }
+        if(scope){
+          film(rawTime,scope.mix,scope.cue.dir*(scope.entering?1:-1));
+          drawScope(scope,rawTime,bins,beats,1,rate,score,null);
+          filmGate(scope.mix);
+        }else trace=null;
+        if(!current.plain)fadeOut(score,rawTime);
         return;
       }
       const cam=scopeCamera(camera(score,t,width/scale,height/scale),scope,width/scale);
@@ -1158,7 +1231,7 @@
         const i=floor(cam.u),level=energy(bins);
         for(let j=Math.max(0,i-3);j<=Math.min(score.cues.length-1,i+2);j++){
           const cue=score.cues[j];
-          if(!cue.framed&&!cue.scope)drawCue(cue,j,cam,t,level,flow);
+          if(!cue.framed&&!cue.scope&&!cue.plain)drawCue(cue,j,cam,t,level,flow);
         }
         ctx.restore();
       }
@@ -1188,6 +1261,10 @@
       visible('home');
       if(!resize()&&previous==='home')return;
       ctx.setTransform(1,0,0,1,0,0);
+      if(!settings.lines){
+        plainPage(null);
+        previous='home';return;
+      }
       ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
       ctx.strokeStyle=ink;ctx.lineWidth=scale*.75;ctx.globalAlpha=.42;
       ctx.beginPath();
@@ -1204,7 +1281,19 @@
     return {resize,draw,textures,home};
   }
 
-  // Only a deliberate selection enters this mode. Carry it across songs, not launches.
+  // Store the overlay separately from MR's numeric shader preset.
+  const storageKey='flowlyrics.preferences.v1';
+  let saved={};
+  try{saved=JSON.parse(localStorage.getItem(storageKey))||{};}catch{}
+  const settings={...defaults};
+  for(const key of Object.keys(defaults)){
+    if(typeof saved[key]===typeof defaults[key])settings[key]=saved[key];
+  }
+  settings.delay=clamp(settings.delay,-1000,1000);
+  function persist(){
+    try{localStorage.setItem(storageKey,JSON.stringify({...settings,enabled}));}
+    catch{window.showToast?.('悬浮歌词设置未能保存');}
+  }
   let enabled=false,score,source,track,media,token,length,duration,previous,failed=false;
   const grid=document.getElementById('preset-grid');
   if(!grid){canvas.remove();return;}
@@ -1294,7 +1383,71 @@
     if(page&&exportBox.parentNode!==page)page.prepend(exportBox);
   }
   const panel=document.getElementById('fx-panel');
-  if(panel)new MutationObserver(syncExport).observe(panel,{childList:true});
+  const lyricsBox=document.createElement('section'),motionBox=document.createElement('section');
+  lyricsBox.id='flowlyrics-lyrics';motionBox.id='flowlyrics-motion';
+  const toggle=(key,name)=>`<label><input type="checkbox" data-flow="${key}">${name}</label>`;
+  lyricsBox.innerHTML=`<fieldset><legend>悬浮歌词</legend>
+    ${toggle('translation','显示译文')}
+    <label>歌词延迟 <output></output><input type="range" aria-label="歌词延迟（毫秒）"
+      data-flow="delay" min="-1000" max="1000" step="50"></label>
+    <small>叠加到当前歌曲的校准时间，负值表示提前。</small></fieldset>`;
+  motionBox.innerHTML=`<fieldset><legend>歌词场景</legend>
+    <div>${toggle('lines','线条歌词')}${toggle('depth','3D 歌词')}</div>
+    <small></small></fieldset>
+    <fieldset><legend>间奏场景</legend>
+    <div>${toggle('record','黑胶唱片')}${toggle('scope','示波器')}</div>
+    <small></small></fieldset>`;
+  function describe(){
+    lyricsBox.querySelector('output').textContent=settings.delay+' ms';
+    const [verse,rest]=motionBox.querySelectorAll('small');
+    verse.textContent=settings.lines&&settings.depth?'随乐句穿插两种场景。':
+      settings.lines?'全程使用双线引导。':settings.depth?'全程使用空间运镜。':'纯白背景，居中显示歌词。';
+    rest.textContent=settings.record&&settings.scope?'前奏和尾奏用唱片，长间奏和纯音乐用示波器。':
+      settings.record||settings.scope?'前奏、间奏、尾奏及纯音乐均使用所选场景。':'纯白背景，显示歌名与歌手。';
+  }
+  for(const box of [lyricsBox,motionBox]){
+    box.className='flowlyrics-options';
+    for(const control of box.querySelectorAll('input')){
+      const key=control.dataset.flow;
+      if(key==='delay')control.value=settings.delay;
+      else control.checked=settings[key];
+      control.oninput=()=>{
+        settings[key]=key==='delay'?control.valueAsNumber:control.checked;
+        persist();describe();
+        if(key!=='delay')source=undefined;
+        previous=undefined;update();
+      };
+    }
+  }
+  describe();
+  style.textContent+=`
+    #fx-panel.flowlyrics-selected [data-fx-page="motion"]>.fx-console-group,
+    #fx-panel.flowlyrics-selected [data-fx-page="lyrics"]>.fx-console-group:not([data-fx-console-group="desktop"]):not([data-fx-console-group="display"]),
+    #fx-panel.flowlyrics-selected [data-fx-page="lyrics"] [data-fx-console-group="display"] [data-fx-console-entry]:not(#lyric-source-seg),
+    #fx-panel.flowlyrics-selected [data-fx-page="lyrics"] [data-fx-console-group="display"] .fx-fold-title small{display:none!important}
+    .flowlyrics-options fieldset{margin:5px 0 16px;padding:12px;border:1px solid #ffffff20;border-radius:14px;min-width:0}
+    .flowlyrics-options legend{padding:0 6px;font-size:14px;font-weight:600}
+    .flowlyrics-options fieldset>div{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+    .flowlyrics-options label{display:flex;align-items:center;gap:7px;padding:10px 8px;border-radius:9px;
+      cursor:pointer;font-size:13px;background:#ffffff09;border:1px solid #ffffff16}
+    .flowlyrics-options label:has(:checked){background:#e2be8e19;color:#f4d5ac;border-color:#e2be8e70}
+    .flowlyrics-options input{accent-color:#e2be8e;cursor:pointer;margin:0}
+    .flowlyrics-options input[type="checkbox"]{appearance:auto;width:15px;height:15px}
+    .flowlyrics-options label+label:has(output){margin-top:8px;flex-wrap:wrap}
+    .flowlyrics-options output{margin-left:auto;font-variant-numeric:tabular-nums}
+    .flowlyrics-options input[type="range"]{width:100%}
+    .flowlyrics-options small{display:block;font-size:12px;opacity:.72;line-height:1.6;margin-top:9px}
+  `;
+  function syncConsole(){
+    syncExport();
+    panel?.classList.toggle('flowlyrics-selected',enabled);
+    for(const [tab,box] of [['lyrics',lyricsBox],['motion',motionBox]]){
+      const page=panel?.querySelector('[data-fx-page="'+tab+'"]');
+      if(!enabled)box.remove();
+      else if(page&&box.parentNode!==page)page.prepend(box);
+    }
+  }
+  if(panel)new MutationObserver(syncConsole).observe(panel,{childList:true});
   exportButton.onclick=async()=>{
     if(job){job.abort();status.textContent='正在取消…';return;}
     if(!enabled)return;
@@ -1311,7 +1464,7 @@
     try{
       const title=song.name||song.title||'FlowLyrics';
       const lines=structuredClone((window.lyricsLines||[]).filter(v=>v&&!window.isNoLyricText?.(v.text)));
-      const result=await encodeSong(url,{title,artist:song.artist,lines,offset:timingOffset(),
+      const result=await encodeSong(url,{title,artist:song.artist,lines,offset:timingOffset(),options:{...settings},
         profile:profiles[quality.selectedIndex],beats:Array.from(playbackBeats()||[],b=>typeof b==='number'?b:b.time)},signal);
       signal.throwIfAborted();
       if(result.saved){
@@ -1414,11 +1567,11 @@
     return {target:new media.StreamTarget(stream,{chunked:true,chunkSize:4*1024*1024}),
       file:ext=>new Blob(parts,{type:'video/'+ext})};
   }
-  async function renderNative({title,artist,lines,offset,beats,pcm,port},progress){
+  async function renderNative({title,artist,lines,offset,beats,pcm,port,options},progress){
     const surface=new OffscreenCanvas(2560,1440),renderer=createRenderer(surface);
     const ctx=surface.getContext('2d');
     const samples=pcm[0].length,frames=Math.ceil(samples/400);
-    const movie=plan(lines,title,artist,samples/48000);
+    const movie=plan(lines,title,artist,samples/48000,options);
     renderer.resize(2560,1440);
     function send(data,timeout=120000){
       return new Promise((resolve,reject)=>{
@@ -1443,7 +1596,7 @@
     for(let i=0;i<frames;i++){
       const raw=i/120;
       fillWave(bins,pcm,i*400);
-      renderer.draw(movie,lyricTime(raw,offset),bins,raw,beats,48000);
+      renderer.draw(movie,lyricTime(raw,offset,movie.modes.delay),bins,raw,beats,48000);
       const pixels=ctx.getImageData(0,0,2560,1440).data;
       // Draw the next frame while FFmpeg drains the last one. Never queue
       // a whole sequence of uncompressed 14 MiB frames in the player.
@@ -1479,7 +1632,7 @@
     const mp4=videoCodec==='avc',ext=mp4?'mp4':'webm';
     const surface=newSurface(),renderer=createRenderer(surface);
     renderer.resize(width,height);
-    const movie=plan(lines,title,artist,seconds);
+    const movie=plan(lines,title,artist,seconds,task.options);
     const sink=movieSink(media),target=sink.target;
     const output=new media.Output({target,format:mp4?new media.Mp4OutputFormat({fastStart:false}):new media.WebMOutputFormat()});
     const video=new media.CanvasSource(surface,{codec:videoCodec,bitrate});
@@ -1502,7 +1655,7 @@
           try{await sound.add(chunk);}finally{chunk.close();}
         }
         fillWave(bins,pcm,start);
-        renderer.draw(movie,lyricTime(raw,offset),bins,raw,beats,sampleRate);
+        renderer.draw(movie,lyricTime(raw,offset,movie.modes.delay),bins,raw,beats,sampleRate);
         await video.add(raw,Math.min(1/fps,seconds-raw));
         const now=performance.now();
         if(now-last>=250){
@@ -1564,7 +1717,7 @@
   function selectMode(on){
     if(on&&pending===undefined)pending=requestAnimationFrame(frame);
     enabled=on;failed=false;
-    syncExport();
+    persist();syncConsole();
     syncGrid();update();
   }
   // Let MR own the edge detection and panel timers. Only help when the bar is
@@ -1602,12 +1755,12 @@
         token!==window.trackSwitchToken||duration!==seconds){
       const usable=lyrics.filter(v=>v && !window.isNoLyricText?.(v.text));
       textures.clear();
-      score=plan(usable,song.name||song.title,song.artist,seconds);
+      score=plan(usable,song.name||song.title,song.artist,seconds,settings);
       source=lyrics;length=lyrics.length;track=song;media=a;
       token=window.trackSwitchToken;duration=seconds;previous=undefined;
     }
     visible('player');
-    const time=lyricTime(a.currentTime,timingOffset());
+    const time=lyricTime(a.currentTime,timingOffset(),settings.delay);
     if(!resize() && previous===time)return;
     draw(score,time,!a.paused&&window.analyser?window.timeDomainData:null,a.currentTime);
     previous=time;
@@ -1625,4 +1778,5 @@
     if(!failed)pending=requestAnimationFrame(frame);
   }
   syncGrid();visible(false);
+  if(saved.enabled===true)selectMode(true);
 })();

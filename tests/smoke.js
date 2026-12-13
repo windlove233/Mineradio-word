@@ -7,6 +7,22 @@
  try{
    await wait(850);
    check(!!stage&&typeof parseYrcText==='function'&&typeof getAdjustedLyricPlaybackTime==='function','MR scripts');
+   const preset=document.getElementById('flowlyrics-preset');
+   const option=key=>document.querySelector('[data-flow="'+key+'"]');
+   if(!sessionStorage.flowTest){
+     preset.click();await tick();
+     option('lines').click();
+     sessionStorage.flowTest='restore';
+     location.reload();return;
+   }
+   if(sessionStorage.flowTest==='restore'){
+     check(preset.classList.contains('active')&&!option('lines').checked&&option('depth').checked,'restore preset and choices');
+     option('lines').click();
+     document.querySelector('#preset-grid .preset-card:not(#flowlyrics-preset)').click();
+     sessionStorage.flowTest='native';
+     location.reload();return;
+   }
+   check(!preset.classList.contains('active')&&!option('depth'),'native preset persists on reload');
    // Local synthetic WAV (browser muted). No external music services, accounts or personal media.
    const buffer=new ArrayBuffer(44+8000*2*20),v=new DataView(buffer);
    const str=(n,s)=>[...s].forEach((ch,i)=>v.setUint8(n+i,ch.charCodeAt(0)));
@@ -87,6 +103,9 @@
    mode.click();await tick();
    check(!stage.hidden&&mode.classList.contains('active')&&grid.querySelectorAll('.active').length===1,'select floating preset');
    check(el('flowlyrics-export')?.closest('[data-fx-page="system"]'),'export in system tab');
+   const base=document.querySelector('[data-fx-page="motion"] .fx-console-group');
+   check(getComputedStyle(base).display==='none'&&el('flowlyrics-motion').querySelectorAll('fieldset').length===2,'two scene groups replace native motion');
+   check(getComputedStyle(el('lyric-source-seg')).display!=='none'&&getComputedStyle(el('lyric-display-mode-seg')).display==='none','source retained without native layout');
    await leaveLab();
    check(reachable(document.querySelector('[data-window-action="close"]')),'window controls');
    move(1,innerHeight/2);await wait(580);
@@ -99,6 +118,10 @@
    const before=a.currentTime;
    await openLab();
    const oldTab=fxPanelTab;
+   setFxPanelTab('motion');await tick();
+   check(reachable(option('lines'))&&reachable(option('scope')),'scene switches reachable');
+   setFxPanelTab('lyrics');await tick();
+   check(reachable(option('translation'))&&reachable(option('delay')),'lyric controls reachable');
    el('fx-console-tab-system').click();await tick();
    check(reachable(el('flowlyrics-export').querySelector('button')),'export reachable in system');
    setFxPanelTab(oldTab);await tick();
@@ -107,6 +130,7 @@
    original.click();await tick();
    check(stage.hidden&&!a.paused&&a.currentTime>=before&&original.classList.contains('active'),'native preset restores playback');
    check(!el('flowlyrics-export'),'export removed on preset change');
+   check(!option('lines')&&getComputedStyle(base).display!=='none','restore native controls');
    mode.click();await tick();
    refreshPresetGrid();await tick();
    check(mode.classList.contains('active')&&grid.querySelectorAll('.active').length===1,'native highlight refresh');
@@ -174,6 +198,16 @@
      {t:6,text:'雨点落在窗前',translation:'Raindrops at my window'},
      {t:9,text:'Stay',translation:'停留'}
    ];
+   audio.currentTime=1.5;await tick();
+   for(const key of ['lines','depth','record','scope'])option(key).click();
+   await tick();
+   const white=stage.toDataURL();
+   check(stage.getContext('2d').getImageData(1,1,1,1).data.join(',')==='255,255,255,255','white background');
+   option('translation').click();await tick();
+   check(!stage.hidden&&white!==stage.toDataURL(),'translation switch while paused');
+   option('translation').click();option('depth').click();await tick();
+   check(!stage.hidden&&white!==stage.toDataURL(),'short 3D-only song');
+   for(const key of ['lines','record','scope'])option(key).click();
    const sheet=document.createElement('canvas'),g=sheet.getContext('2d');
    sheet.width=1200;sheet.height=5*Math.round(400*stage.height/stage.width);
    const times=[.32,1.6,2.4,2.7,3.15,4.8,5.6,6.2,7.4,8.7,9.6,10.6,14.7,16.5,18.7];
@@ -188,6 +222,19 @@
    check(stage.toDataURL()===tail,'instrumental seek returns same frame');
    report.sheet=sheet.toDataURL();
    window.lyricsLines=[{t:0,text:'A'},{t:15,text:'Back'}];
+   for(let mask=0;mask<16;mask++){
+     ['lines','depth','record','scope'].forEach((key,i)=>{
+       if(option(key).checked!==!!(mask&(1<<i)))option(key).click();
+     });
+     for(const t of [2,5.4,10,14.8,16]){
+       audio.currentTime=t;await tick();
+       if(stage.hidden)throw Error('scene '+mask+' at '+t);
+       const corner=stage.getContext('2d').getImageData(0,0,1,1).data;
+       if(t===2&&!(mask&3)||t===10&&!(mask&12))
+         check(corner.join(',')==='255,255,255,255','plain group '+mask+' at '+t);
+     }
+   }
+   check(!stage.hidden,'all 16 scene combinations');
    audio.currentTime=10;await tick();
    const interlude=stage.toDataURL();
    const corner=()=>{

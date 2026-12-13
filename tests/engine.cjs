@@ -20,6 +20,24 @@ assert.equal(energy([128,128]),0);
 assert.ok(energy([98,158])>energy([118,138]));
 const gap=plan([{t:6,text:'Stay',words:[{t:6,d:11,c0:0,c1:4}]},{t:27,text:'Here'}],'Song','Artist',48);
 const {scopeAt,danceBeat,scopeBands,scopeSweep}=require('../flowlyrics.js');
+for(let mask=0;mask<16;mask++){
+  const [lines,depth,record,scope]=[1,2,4,8].map(bit=>!!(mask&bit));
+  const modes={lines,depth,record,scope,translation:false};
+  const score=plan([{t:6,text:'A',translation:'甲'},{t:27,text:'B'}],'Song','Artist',48,modes);
+  for(const cue of score.cues){
+    assert.equal(cue.plain,cue.cover?!scope&&!record:!depth&&!lines);
+    if(cue.cover)assert.equal(cue.scope,scope&&(!record||cue.t>6&&cue.t<27));
+    else{
+      assert.equal(cue.translation,'');
+      assert.equal(!!cue.framed,depth&&!lines);
+      if(cue.framed)assert.ok(Number.isFinite(frameShot(score,cue.t+.2,496,310).zoom));
+    }
+  }
+  assert.equal(!!scopeAt(plan([],'Solo','',30,modes),5),scope);
+  const song=plan(Array.from({length:17},(_,i)=>({t:i*3,text:'line'})),'','',51,modes);
+  assert.equal(song.frames.length>0,depth);
+  if(depth&&!lines)assert.ok(song.cues.every(v=>v.framed));
+}
 const {bottomWave,sourceTrace,scopePoint,scopeCamera}=require('../flowlyrics.js');
 for(const w of [310,550,1102]){
  for(const direction of [-1,1]){
