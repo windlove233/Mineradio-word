@@ -189,7 +189,17 @@
           scope:instrumental?name==='scope':name!=='plain'&&options.scope};
         saved.set(name,plan(instrumental?[]:lines,title,artist,duration,modes,beats));
       }
-      return {score:saved.get(name),mark};
+      const score=saved.get(name);
+      if(name==='depth'){
+        const frame=score.frames.find(f=>clock>=f.start&&clock<f.end);
+        const cue=score.cues.findLast(v=>v.t<=clock)||score.cues[0];
+        const start=frame?.start??cue.t;
+        const boundary=start>0?time+(start-clock):0;
+        const local={...mark,time:Math.max(mark.time,boundary)};
+        if(frame)return {score,frame,mark:local};
+        if(cue.cover)return {score,mark:local,part:{scene:cue.scope?'scope':cue.plain?'plain':'record'}};
+      }
+      return {score,mark};
     };
     return base;
   }
@@ -723,8 +733,8 @@
       // Mild easing with nonzero entry and exit velocity.
       const q=mix(phase,smooth(phase),.28);
       const wide=Math.min(w/640,h/448);
-      const hold=locked?Math.min(.95,duration*.44):0;
-      const pull=slot===4?smooth((t-beat+.47)/Math.max(.25,duration+.47-hold)):0;
+      const settle=locked?Math.min(.95,duration*.44):0;
+      const pull=slot===4?smooth((t-beat+.47)/Math.max(.25,duration+.47-settle)):0;
       const dir=j%2?-1:1;
       const plane=v.plane;
       const travel=clamp(duration/1.6,.96,1)*v.motion;
@@ -733,13 +743,19 @@
       const zoom=slot===4?wide*Math.pow(1.86,reveal*(1-pull)):
         [1.22,1.18,1.23,1.20][slot]*approach*Math.pow(1.24,dir*travel*(q-.5));
       // Fixed lens throughout a shot. Dolly in Z instead of resizing text.
-      const lens=wide*600,distance=lens*plane.unit/zoom;
+      const lens=wide*600;
+      // Carry the dolly through the wide shot and into the dissolve. Integrate
+      // a velocity ramp so the camera is already moving when focus settles.
+      const elapsed=t-next+settle+.32;
+      const glide=slot===4&&locked&&elapsed>0
+        ?(elapsed<.32?elapsed*elapsed/.64:elapsed-.16)*v.motion:0;
+      const distance=lens*plane.unit/zoom+16*glide;
       // A shared lateral arc carries motion through the zoom reversals.
       const arc=(t-start)*.57;
       const x=slot===4?8*(1-pull):plane.x*.9+v.motion*(9*sin(arc)+dir*(q-.5)*6);
       const y=slot===4?13*(1-pull):plane.y*.92+v.motion*(5*cos(arc)+(q-.5)*4);
       const z=plane.z-distance;
-      layers.push({j,slot,x,y,z,lens,distance,zoom,pull,clock,weight});
+      layers.push({j,slot,x,y,z,lens,distance,zoom:lens*plane.unit/distance,pull,clock,weight});
       focus=Math.max(focus,4*weight*(1-weight));
     }
     const center=key=>layers.reduce((n,a)=>n+a[key]*a.weight,0);
@@ -1615,13 +1631,12 @@
       const amount=base.modes.dissolve/100;
       const prior=mark?.time>0&&mark.scene!=='out'&&age<1.1*amount
         ?base.at(mark.time-.001,t-age-.001):null;
-      const span=(mark?.scene==='plain' ? .44 : selected.plate||prior?.plate ? 1.1 :
-        selected.frame||prior?.frame ? .78 : .44)*amount;
+      const span=(prior?.frame ? 1.1 : mark?.scene==='plain' ? .44 : selected.plate||prior?.plate ? 1.1 :
+        selected.frame ? .78 : .44)*amount;
       const overlap=prior&&age<span;
       if(overlap){
-        // Hold the outgoing composition on its final pose, never expose
-        // the underlying line renderer while two scenes dissolve.
-        paint(prior,Math.max(0,t-age-.001),bins,rawTime,beats,rate);
+        // Lock the outgoing group, not its clock. Both cameras keep moving.
+        paint(prior,prior.frame?t:Math.max(0,t-age-.001),bins,rawTime,beats,rate);
         if(!dissolveLayer||dissolveLayer.width!==width||dissolveLayer.height!==height){
           dissolveLayer=newSurface();dissolveLayer.width=width;dissolveLayer.height=height;
         }
@@ -1630,7 +1645,8 @@
       paint(selected,t,bins,rawTime,beats,rate);
       if(overlap){
         ctx.save();ctx.setTransform(1,0,0,1,0,0);
-        ctx.globalAlpha=1-smooth((rawTime-mark.time)/span);
+        const u=clamp(age/span);
+        ctx.globalAlpha=1-(prior.frame?u*u*u*(10+u*(6*u-15)):smooth(u));
         ctx.drawImage(dissolveLayer,0,0);ctx.restore();
       }
     }
@@ -1649,7 +1665,7 @@
         ctx.restore();
       }else render(score,t,bins,rawTime,beats,rate,part);
       ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;
-      if(plate||!cue.plain){
+      if(frame||plate||!cue.plain){
         grade(rawTime);
         fadeOut(score,rawTime);
       }

@@ -4,7 +4,7 @@ assert.equal(validateProfile().fps,120);
 assert.equal(validateProfile([1920,1080,60,20,'h264']).codec,'h264');
 for(const invalid of [[321,240,30,30,'hevc'],[10000,720,60,20,'hevc'],[1920,1080,0,10,'hevc'],
   [1920,1080,60,1,'h264'],[1280,720,60,20,'other']])assert.throws(()=>validateProfile(invalid));
-const {preferences,markers,songKey,schedule,sanitize,plan}=require('../flowlyrics.js');
+const {preferences,markers,songKey,schedule,sanitize,plan,frameShot}=require('../flowlyrics.js');
 const config=preferences({enabled:true,lines:false,delay:150});
 assert.equal(config.global.lines,false);
 assert.equal(config.global.delay,150);
@@ -57,6 +57,27 @@ for(let t=group.start;t<group.end;t+=.025)
   assert.equal(concert.at(t+.1,t).frame,group);
 assert.equal(concert.at(group.end+.1,group.end).plate,'orbit');
 assert.equal(concert.at(group.end-.01).frame,group);
+// The last five lines must stay sharp while the dolly continues across the cut.
+function checkExit(score,frame){
+  const at=t=>frameShot(score,t,496,310,[],-.1,frame).layers.at(-1);
+  const revisit=at(frame.end+.35);
+  let prev=at(frame.end-.5);
+  for(let i=-59;i<=132;i++){
+    const cam=at(frame.end+i/120);
+    assert.equal(cam.slot,4);
+    assert.equal(cam.pull,1);
+    assert.ok(cam.z<prev.z&&cam.zoom<prev.zoom,'camera stalled at '+i);
+    assert.ok(Math.abs(prev.z-cam.z)<.25,'camera jumped at '+i);
+    prev=cam;
+  }
+  assert.deepEqual(at(frame.end+.35),revisit);
+}
+checkExit(concert,group);
+const directed=schedule(lyrics(15),'','',44,mixed,[{time:0,scene:'depth'}]);
+const first=directed.at(1).frame;
+checkExit(directed.at(1).score,first);
+assert.notEqual(directed.at(first.end).frame,first);
+assert.equal(directed.at(first.end).mark.time,first.end);
 for(let n=9;n<70;n++){
   const show=schedule(lyrics(n),'','',2*n,mixed);
   for(const f of show.frames){

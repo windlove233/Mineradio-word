@@ -162,7 +162,8 @@
    }
    el('local-beat-later-btn').click();
    check(window.analyser&&window.timeDomainData.some(n=>n>132),'MR receives synthetic audio');
-   audio.pause();audio.currentTime=2;await tick();
+   audio.pause();audio.currentTime=1;await tick();
+   audio.currentTime=2;await tick();
    const empty=stage.toDataURL();check(empty!==first&&!stage.hidden,'new track without lyrics');
    window.lyricsLines=[{t:0,text:'纯音乐，请欣赏'}];await tick();
    check(stage.toDataURL()===empty,'instrumental placeholder becomes scope');
@@ -355,9 +356,11 @@
      if(i===13){
        wideFrame=stage.toDataURL();
        const c=stage.getContext('2d'),k=Math.min(stage.width/640,stage.height/448);
-       for(const [x,y] of [[0,-166],[273,0],[0,162],[-264,0]]){
-         // At full pull-back the bars share the layout's 91% / 94% safe area.
-         const data=c.getImageData(Math.round(stage.width/2+x*.91*k)-2,Math.round(stage.height*.485+y*.94*k)-2,5,5).data;
+       // The dolly keeps receding even once all four bars come into focus.
+       const travel=16*(time-.1-20+(20-11*1.66)*.44+.16);
+       for(const [x,y,z] of [[0,-166,-171],[273,0,-45],[0,162,61],[-264,0,144]]){
+         const projection=k*(600+z)/(600+z+travel);
+         const data=c.getImageData(Math.round(stage.width/2+x*.91*projection)-2,Math.round(stage.height*.485+y*.94*projection)-2,5,5).data;
          check(data.some((n,i)=>i%4===0&&n<145),'frame edge '+x+','+y);
        }
      }
