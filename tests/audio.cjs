@@ -1,0 +1,24 @@
+const assert=require('node:assert/strict');
+const {analysePCM,validPulses,wantsAnalysis}=require('../flowlyrics.js');
+const rate=12000,pcm=new Float32Array(rate*15);
+assert.deepEqual(analysePCM(pcm,rate),[]);
+assert.deepEqual(analysePCM(pcm.map((_,i)=>Math.sin(2*Math.PI*440*i/rate)),rate),[]);
+const times=[...Array.from({length:10},(_,i)=>.25+i*.5),...Array.from({length:18},(_,i)=>9+i*.32)];
+times.forEach((t,i)=>{
+  const hz=i%2?3500:80;
+  for(let k=0;k<1500;k++)pcm[Math.round(t*rate)+k]=Math.sin(k*2*Math.PI*hz/rate)*Math.exp(-k/180);
+});
+const pulses=analysePCM(pcm,rate);
+assert.equal(pulses.length,times.length);
+pulses.forEach((p,i)=>assert.ok(Math.abs(p.time-times[i])<.025));
+assert.ok(pulses[0].low>pulses[1].low&&pulses[1].snap>pulses[0].snap);
+assert.deepEqual(analysePCM(pcm.map(x=>x*.1),rate).map(p=>p.time),pulses.map(p=>p.time));
+assert.ok(validPulses(pulses));
+assert.ok(!validPulses([...pulses,pulses[0]]));
+assert.ok(!validPulses([{...pulses[0],low:NaN}]));
+const opts={adaptive:true,gesture:'rhythm',analysis:'auto'};
+const wants=(cfg,beats=[],url='blob:example')=>wantsAnalysis({...opts,...cfg},{},url,beats);
+assert.ok(wants({})&&!wants({},pulses)&&wants({analysis:'local'},pulses));
+assert.ok(!wants({analysis:'mr'})&&!wants({adaptive:false})&&!wants({gesture:'classic'}));
+assert.ok(!wants({},[],'https://example.org/music')&&!wants({},[],{}));
+console.log('Local audio timing, bands, silence, validation and source selection passed');

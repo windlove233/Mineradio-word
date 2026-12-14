@@ -63,8 +63,9 @@
   }
   const defaults={lines:true,depth:true,record:true,scope:true,tide:false,orbit:false,translation:true,delay:100,
     theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,switchSpeed:100,follow:'line',popSpeed:100,camera:100,
-    dissolve:100,frequency:24,adaptive:true,gesture:'rhythm',intensity:100,grain:100,light:100,performance:'balanced',gpu:false};
+    dissolve:100,frequency:24,adaptive:true,analysis:'auto',gesture:'rhythm',intensity:100,grain:100,light:100,performance:'balanced',gpu:false};
   const choices={
+    analysis:{auto:'自动 · MR 优先',local:'本地文件优先',mr:'仅 MR'},
     gesture:{rhythm:'律动 · 1.2',classic:'经典 · 1.1'},
     follow:{line:'整句 · 原版',word:'逐词跟随'},
     theme:{origin:'初始',paper:'纸白',memory:'回忆',cinema:'胶片',midnight:'午夜',mist:'雾'},
@@ -215,8 +216,76 @@
     };
     return base;
   }
-  // MR already analyses the audio. Share its onset envelope between alternate
-  // arrangements, and let the cache expire when the track is released.
+  // Local onset analysis. Keep the renderer clock independent of playback
+  // speed, analyser callbacks and seeks. All windows are in audio seconds.
+  function analysePCM(samples,rate){
+    const hop=Math.round(rate*.01);
+    if(!samples?.length||!Number.isFinite(rate)||hop<1)return [];
+    const frames=[],slow=1-Math.exp(-2*Math.PI*175/rate),fast=1-Math.exp(-2*Math.PI*1850/rate);
+    let low=0,body=0,peak=0;
+    for(let i=0;i+hop<=samples.length;i+=hop){
+      let l=0,m=0,h=0;
+      for(let j=i;j<i+hop;j++){
+        const x=samples[j]||0;
+        low+=slow*(x-low);body+=fast*(x-body);
+        l+=low*low;m+=(body-low)**2;h+=(x-body)**2;
+      }
+      const bands=[l,m,h].map(n=>Math.sqrt(n/hop));
+      peak=Math.max(peak,...bands);
+      frames.push(bands);
+    }
+    if(peak<.0001||frames.length<30)return [];
+    const ref=peak*.015;
+    const flux=frames.map((f,i)=>{
+      const prev=frames[Math.max(0,i-3)];
+      return f.reduce((sum,v,b)=>sum+Math.max(0,Math.log((v+ref)/(prev[b]+ref)))*[1.2,1,.85][b],0);
+    });
+    const prefix=values=>{
+      let sum=0;
+      const sums=[0];
+      for(const x of values)sums.push(sum+=x);
+      return (i,n)=>{
+        const lo=Math.max(0,i-n),hi=Math.min(values.length,i+n+1);
+        return (sums[hi]-sums[lo])/(hi-lo);
+      };
+    };
+    const mean=prefix(flux),energy=prefix(frames.map(f=>Math.hypot(...f)));
+    const peaks=[];
+    for(let i=1;i<flux.length-1;i++){
+      const x=flux[i];
+      if(x<.32||x<mean(i,38)*2.1||x<=flux[i-1]||x<flux[i+1])continue;
+      const last=peaks.at(-1);
+      if(last&&i-last.i<19){
+        if(x<=last.x)continue;
+        peaks.pop();
+      }
+      peaks.push({i,x});
+    }
+    if(peaks.length<3)return [];
+    const scale=peaks.map(p=>p.x).sort((a,b)=>a-b)[floor(peaks.length*.9)];
+    const out=[];
+    for(const {i,x} of peaks){
+      if(x<scale*.14)continue;
+      let start=i;
+      while(start>0&&i-start<3&&flux[start-1]>x*.1)start--;
+      const [low,body,snap]=frames[i].map(v=>clamp(Math.sqrt(v/peak)));
+      const impact=clamp(x/scale),level=clamp(energy(i,85)/Math.max(ref,energy(i,500))* .55);
+      out.push({time:start*hop/rate,low,body,snap,impact,strength:clamp(.52*impact+.28*level+.2*low)});
+    }
+    return out.length>=3?out:[];
+  }
+  function wantsAnalysis(options,song,url,beats){
+    if(!options.adaptive||options.gesture!=='rhythm'||options.analysis==='mr'||typeof url!=='string'||!url)return false;
+    if(options.analysis!=='local'&&beats?.length>=2)return false;
+    if(url.startsWith('blob:'))return true;
+    if(!song?.localUrl||song.localUrl!==url||!(song.type==='local'||song.localKey||song.localFileId))return false;
+    try{return new URL(url,location.href).origin===location.origin;}catch{return false;}
+  }
+  function validPulses(rows){
+    return Array.isArray(rows)&&rows.length<=5000&&rows.every((b,i)=>Number.isFinite(b?.time)&&b.time>=0&&
+      (!i||b.time>rows[i-1].time)&&['strength','impact','low','body','snap'].every(k=>Number.isFinite(b[k])&&b[k]>=0&&b[k]<=1));
+  }
+  // Share the onset envelope between arrangements until the track is released.
   const envelopes=new WeakMap();
   function rhythmMap(beats,modes){
     if(!modes.lines||!modes.adaptive||modes.gesture!=='rhythm'||!beats?.length)return null;
@@ -1381,13 +1450,14 @@
   }
   const lyricTime=(raw,offset=0,delay=100)=>Math.max(0,raw+offset-delay/1000);
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={beatSource,present,wordLife,sceneScope,preferences,sanitize,markers,songKey,schedule,scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={analysePCM,validPulses,wantsAnalysis,beatSource,present,wordLife,sceneScope,preferences,sanitize,markers,songKey,schedule,scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   // Run the same scene code in a dedicated worker when WebCodecs is available.
   if(workerMode){
     self.onmessage=async({data})=>{
       try{
+        if(data.analyse){self.postMessage({pulses:analysePCM(data.analyse,data.rate)});return;}
         const result=await renderMovie(data,new AbortController().signal,
           progress=>self.postMessage({progress}));
         self.postMessage({result});
@@ -1417,6 +1487,114 @@
     ((window.getAdjustedLyricPlaybackTime?.(60)??60)-60);
   function beatSource(map){
     return map?.cameraBeats?.length?map.cameraBeats:map?.beats?.length?map.beats:map?.kicks;
+  }
+  // IndexedDB stores only versioned content digests, timestamps and onset
+  // descriptors. A failed or disabled store never prevents playback/export.
+  function pulseStore(action,key,beats){
+    return new Promise(resolve=>{
+      let db,settled=false;
+      const finish=result=>{settled=true;clearTimeout(timer);db?.close();resolve(result)};
+      const timer=setTimeout(()=>finish(null),2500);
+      let open;
+      try{open=indexedDB.open('FlowLyrics-Pulses',1)}catch{return finish(null)}
+      open.onupgradeneeded=()=>open.result.createObjectStore('tracks',{keyPath:'key'}).createIndex('created','created');
+      open.onerror=open.onblocked=()=>finish(null);
+      open.onsuccess=()=>{
+        db=open.result;
+        if(settled){db.close();return}
+        try{
+          const tx=db.transaction('tracks',action==='get'?'readonly':'readwrite');
+          const tracks=tx.objectStore('tracks');
+          let result=true;
+          tx.oncomplete=()=>finish(result);
+          tx.onabort=()=>finish(null);
+          if(action==='get'){
+            const request=tracks.get(key);
+            request.onsuccess=()=>{result=validPulses(request.result?.beats)?request.result.beats:null};
+          }else if(action==='clear')tracks.clear();
+          else{
+            tracks.put({key,beats,created:Date.now()});
+            const keys=tracks.index('created').getAllKeys();
+            keys.onsuccess=()=>{for(const id of keys.result.slice(0,-100))tracks.delete(id)};
+          }
+        }catch{finish(null)}
+      };
+    });
+  }
+  function pulseWorker(pcm,rate,signal){
+    return new Promise((resolve,reject)=>{
+      const worker=new Worker(scriptUrl,{name:'FlowLyrics local audio'});
+      const finish=(data,error)=>{
+        clearTimeout(timer);signal.removeEventListener('abort',cancel);worker.terminate();
+        if(error)reject(error);else resolve(data);
+      };
+      const cancel=()=>finish(null,signal.reason);
+      const timer=setTimeout(()=>finish(null,Error('Audio analysis timeout')),30000);
+      signal.addEventListener('abort',cancel,{once:true});
+      worker.onerror=()=>finish(null,Error('Audio worker unavailable'));
+      worker.onmessage=({data})=>{
+        if(data.error)finish(null,Error(data.error));
+        else if(data.pulses)finish(data.pulses);
+      };
+      worker.postMessage({analyse:pcm,rate},[pcm.buffer]);
+    });
+  }
+  let cacheEpoch=0;
+  async function localPulses(bytes,signal){
+    signal.throwIfAborted();
+    if(!bytes.byteLength||bytes.byteLength>64*1024*1024)throw Error('Audio size');
+    const epoch=cacheEpoch;
+    const digest=await crypto.subtle?.digest('SHA-256',bytes).catch(()=>null);
+    const key=digest&&'1:'+Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+    const cached=key&&await pulseStore('get',key);
+    signal.throwIfAborted();
+    if(cached)return {beats:cached,cache:'命中缓存'};
+    const audio=await new OfflineAudioContext(1,1,12000).decodeAudioData(bytes);
+    signal.throwIfAborted();
+    if(audio.duration>900)throw Error('Long audio');
+    const pcm=audio.getChannelData(0).slice();
+    if(audio.numberOfChannels>1){
+      const other=audio.getChannelData(1);
+      for(let i=0;i<pcm.length;i++)pcm[i]=(pcm[i]+other[i])*.5;
+    }
+    const beats=await pulseWorker(pcm,audio.sampleRate,signal);
+    signal.throwIfAborted();
+    if(!validPulses(beats))throw Error('Invalid analysis');
+    const stored=key&&epoch===cacheEpoch&&await pulseStore('put',key,beats);
+    return {beats,cache:stored?'已缓存':'仅本次'};
+  }
+  let analysisTask;
+  function stopAnalysis(){
+    analysisTask?.controller.abort();analysisTask=null;
+  }
+  function resolvePulses(song,a,beats){
+    const url=song.localUrl||a.currentSrc||a.src;
+    const wants=wantsAnalysis(settings,song,url,beats);
+    const label=motionBox.querySelector('[data-beat-status]');
+    const fallback=beats?.length>=2?'MR 拍点':'歌词计时';
+    const message=text=>{if(label.textContent!==text)label.textContent=text};
+    if(!wants||a.duration>900){
+      if(analysisTask)stopAnalysis();
+      message(wants?'长音频 · '+fallback:settings.analysis==='local'?'非本地音源 · '+fallback:fallback);
+      return beats;
+    }
+    if(analysisTask?.song!==song||analysisTask.url!==url){
+      stopAnalysis();
+      const controller=new AbortController(),signal=controller.signal;
+      const task=analysisTask={song,url,controller};
+      task.promise=(async()=>{
+        const response=await fetch(url,{signal});
+        if(!response.ok||Number(response.headers.get('Content-Length'))>64*1024*1024)throw Error('Audio unavailable');
+        return localPulses(await response.arrayBuffer(),signal);
+      })().then(result=>{
+        if(task===analysisTask)task.result=result;
+        return result;
+      }).catch(()=>{if(task===analysisTask)task.failed=true;return null});
+    }
+    const {result,failed}=analysisTask;
+    message(failed?'分析不可用 · '+fallback:!result?'正在本机分析…':result.beats.length?
+      '本机 · '+result.beats.length+' 个重音 · '+result.cache:'未检测到连续重音 · '+fallback);
+    return result?.beats.length?result.beats:beats;
   }
   function playbackBeats(){
     return beatSource(window.djMode?.active&&window.currentDjBeatMap||window.currentBeatMap);
@@ -2705,6 +2883,10 @@
     ${select('gesture','线条与转场')}${toggle('adaptive','跟随音乐强弱')}${slider('intensity','双线律动强度')}
     ${slider('camera','运镜幅度')}${slider('dissolve','转场强度')}
     ${slider('frequency','3D 场景间隔')}</details>
+    <details data-analysis><summary>音乐分析</summary>
+    ${select('analysis','拍点来源')}<small data-beat-status aria-live="polite"></small>
+    <button type="button" data-clear-beats>清空节奏缓存</button>
+    <small data-clear-status></small></details>
     <details><summary>单曲演出</summary>
     <label><input type="checkbox" id="flow-remember">为这首歌单独保存视觉设置</label>
     <small>时间轴仅用于当前歌曲。未勾选的场景会跳过。</small>
@@ -2722,7 +2904,13 @@
   const boxes=[lyricsBox,motionBox,appearance,system];
   const remember=motionBox.querySelector('#flow-remember'),list=motionBox.querySelector('ol');
   const timeField=motionBox.querySelector('.flow-time input'),sceneField=motionBox.querySelector('.flow-time select');
-  const [stamp,write]=motionBox.querySelectorAll('button');
+  const [stamp,write]=motionBox.querySelectorAll('.flow-time button');
+  motionBox.querySelector('[data-clear-beats]').onclick=async()=>{
+    cacheEpoch++;
+    const ok=await pulseStore('clear');
+    if(analysisTask?.result)analysisTask.result.cache='仅本次';
+    motionBox.querySelector('[data-clear-status]').textContent=ok?'节奏缓存已清空，当前歌曲继续播放。':'此环境无法清空缓存。';
+  };
   const notice=motionBox.querySelector('[role=status]');
   const clockText=t=>floor(t/60)+':'+(t%60).toFixed(2).padStart(5,'0');
   for(const [key,name] of Object.entries(sceneNames))sceneField.add(new Option(name,key));
@@ -2741,6 +2929,7 @@
   }
   function syncProfile(song){
     if(song!==selectedSong){
+      stopAnalysis();
       artwork?.close();artwork=null;
       const request=artRequest=coverBitmap(song);
       request.then(image=>{
@@ -2821,6 +3010,7 @@
       if(value)value.textContent=settings[key]+(key==='frequency'?' 句':key==='weight'?'':'%');
     }
     lyricsBox.querySelector('output').textContent=settings.delay+' ms';
+    motionBox.querySelector('[data-analysis]').hidden=!settings.adaptive||settings.gesture!=='rhythm';
     const tracking=settings.follow!=='line';
     motionBox.querySelector('[data-flow="intensity"]').parentElement.style.display=
       settings.lines&&settings.adaptive&&settings.gesture==='rhythm'?'':'none';
@@ -2952,7 +3142,7 @@
               if(typeof b==='number')return b;
               const {time,strength,impact,low,body,snap}=b;
               return {time,strength,impact,low,body,snap};
-            })},signal);
+            })},signal,item);
           signal.throwIfAborted();
           if(result.saved){
             openFolder.hidden=false;
@@ -2982,11 +3172,21 @@
       job=null;batchLabel='';advanced.disabled=quality.disabled=false;meter.hidden=true;label.textContent='一键导出 MV';
     }
   };
-  async function encodeSong(url,options,signal){
+  async function encodeSong(url,options,signal,item){
     const response=await fetch(url,{signal});
     if(!response.ok)throw Object.assign(Error(),{userMessage:'无法读取完整音源，请尝试本地文件'});
     const bytes=await response.arrayBuffer();
     signal.throwIfAborted();
+    if(bytes.byteLength<=64*1024*1024&&wantsAnalysis(options.options,item,url,options.beats)){
+      status.textContent='正在匹配整曲节奏…';
+      try{
+        const task=analysisTask;
+        const running=task?.song===item&&task.url===url?await task.promise:null;
+        const result=running||await localPulses(bytes.slice(0),signal);
+        if(result?.beats.length)options.beats=result.beats;
+      }catch{signal.throwIfAborted()}
+      signal.throwIfAborted();
+    }
     status.textContent='正在解码音频…';
     const audio=await new OfflineAudioContext(2,1,48000).decodeAudioData(bytes);
     signal.throwIfAborted();
@@ -3217,6 +3417,7 @@
   }
   function selectMode(on){
     if(on&&pending===undefined)pending=requestAnimationFrame(frame);
+    if(!on)stopAnalysis();
     enabled=on;failed=false;
     persist();syncConsole();
     syncGrid();update();
@@ -3250,14 +3451,14 @@
     }
     const a=window.audio;
     if(!a){visible(false);return;}
-    if(!song||!(a.currentSrc||a.src||a.srcObject)||a.error){visible(false);return;}
+    if(!song||!(a.currentSrc||a.src||a.srcObject)||a.error){stopAnalysis();visible(false);return;}
     const lyrics=window.lyricsLines||[];
     const seconds=Number.isFinite(a.duration)?a.duration:0;
+    const beats=resolvePulses(song,a,playbackBeats());
     if(source!==lyrics||length!==lyrics.length||track!==song||media!==a||
-        token!==window.trackSwitchToken||duration!==seconds||score?.beatSource!==playbackBeats()){
+        token!==window.trackSwitchToken||duration!==seconds||score?.beatSource!==beats){
       const usable=lyrics.filter(v=>v && !window.isNoLyricText?.(v.text));
       textures.clear();
-      const beats=playbackBeats();
       score=schedule(usable,song.name||song.title,song.artist,seconds,{...settings,art:artwork},points,beats);
       score.beatSource=beats;
       source=lyrics;length=lyrics.length;track=song;media=a;
@@ -3266,7 +3467,7 @@
     visible('player');
     const time=lyricTime(a.currentTime,timingOffset(),settings.delay);
     if(!resize() && previous===time)return;
-    draw(score,time,!a.paused&&window.analyser?window.timeDomainData:null,a.currentTime);
+    draw(score,time,!a.paused&&window.analyser?window.timeDomainData:null,a.currentTime,beats);
     previous=time;
   }
   function update(){

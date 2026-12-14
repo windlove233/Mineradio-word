@@ -235,6 +235,27 @@
    setFlow('gesture','rhythm');await tick();
    check(option('gesture').value==='rhythm','rhythm gesture restored');
    const savedMap=window.currentBeatMap;
+   const live=playQueue[currentIdx],savedUrl=live.localUrl;
+   const clicks=buffer.slice(0),pcm=new Int16Array(clicks,44);
+   for(let i=0;i<pcm.length;i++){
+     const n=i%4000-800;
+     pcm[i]=n<0?0:20000*Math.sin(n*.12)*Math.exp(-n/90);
+   }
+   const audioStatus=async expected=>{
+     const node=document.querySelector('[data-beat-status]');
+     for(let i=0;i<120&&!node.textContent.includes(expected);i++)await wait(50);
+     check(node.textContent.includes(expected),'audio '+expected+' / '+node.textContent);
+   };
+   const wave=()=>URL.createObjectURL(new Blob([clicks],{type:'audio/wav'}));
+   live.localUrl=wave();window.currentBeatMap={beats:[]};
+   check(option('analysis').value==='auto','MR first by default');
+   await audioStatus('40 个重音 · 已缓存');
+   window.currentBeatMap={beats:[0,1,2]};await audioStatus('MR 拍点');
+   URL.revokeObjectURL(live.localUrl);live.localUrl=wave();
+   setFlow('analysis','local');await audioStatus('40 个重音 · 命中缓存');
+   document.querySelector('[data-clear-beats]').click();await audioStatus('仅本次');
+   setFlow('analysis','mr');await audioStatus('MR 拍点');
+   URL.revokeObjectURL(live.localUrl);live.localUrl=savedUrl;
    window.currentBeatMap={beats:Array.from({length:48},(_,i)=>({time:i*.36,impact:.8,strength:.9,low:.7}))};
    audio.currentTime=1.5;await tick();
    const movingNib=stage.toDataURL();
@@ -450,6 +471,7 @@
    header.setUint32(4,short.byteLength-8,true);header.setUint32(40,short.byteLength-44,true);
    const songNow=playQueue[currentIdx],originalUrl=songNow.localUrl;
    songNow.localUrl=URL.createObjectURL(new Blob([short],{type:'audio/wav'}));
+   setFlow('analysis','local');await tick();
    const capture=new Promise(resolve=>document.addEventListener('click',function intercept(e){
      if(!e.target.download)return;
      e.preventDefault();document.removeEventListener('click',intercept,true);
