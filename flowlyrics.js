@@ -190,41 +190,43 @@
     return events;
   }
   // Beats use audio time. Word attacks follow the calibrated lyric clock.
-  function colorClock(score,beats){
-    const attacks=beats.filter(b=>typeof b==='number'||(b?.low??0)>=.55||
-      (b?.impact??b?.strength??1)>=.52).map(b=>b?.time??b).filter(Number.isFinite);
-    const words=score.cues.filter(c=>!c.cover).flatMap(c=>c.unit?[c.t+(c.onset||0)]:
-      c.words?.length?[c.t,...c.words.map(w=>w.t).filter(Number.isFinite)]:
-      inkSteps(c,score.modes).map(unit=>unit.t)).sort((a,b)=>a-b);
-    let lastOffset,lastStart,keys;
+  function colorClock(score,beats,kicks){
+    const word=score.modes.follow==='word';
+    const events=word?score.cues.filter(c=>c.unit&&!c.cover).map(c=>c.t+(c.onset||0)):
+      !score.modes.adaptive?[]:kicks?.length?kicks:
+      beats.filter(b=>b?.onset?b.impact>=.42&&(b.low>=.55||b.snap>=.48):
+        typeof b==='number'||(b?.low??0)>=.55||(b?.impact??b?.strength??1)>=.52).map(b=>b?.time??b);
+    const times=[...new Set(events.filter(Number.isFinite))].sort((a,b)=>a-b);
+    let lastOffset,lastStart,keys,colors;
     return (raw,t,start)=>{
-      const offset=Math.round((t-raw)*1000)/1000;
+      const offset=word?Math.round((t-raw)*1000)/1000:0;
+      start=Math.round(start*1e6)/1e6;
       if(offset!==lastOffset||lastStart!==start){
         lastStart=start;lastOffset=offset;
         const time=start+(score.modes.lines?.78:0);
-        const hits=score.modes.adaptive?attacks.filter(x=>x>=time):[];
-        const syllables=words.map(x=>x-offset).filter(x=>x>=time);
-        const primary=score.modes.follow==='word'?syllables:hits;
-        const fallback=primary===hits?syllables:hits;
-        const first=primary[0]<=time+.72?primary[0]:Math.min(fallback[0]??Infinity,primary[0]??Infinity,time+.72);
-        keys=[first];
-        let j=0;
-        const extras=fallback.filter(x=>{
-          while(j<primary.length&&primary[j]<=x-.42)j++;
-          return j===primary.length||primary[j]>=x+.42;
-        });
-        for(const x of [...primary,...extras].sort((a,b)=>a-b)){
-          if(x-keys.at(-1)>=.42)keys.push(x);
+        keys=[];colors=[];
+        let contrast=-Infinity;
+        for(const event of times){
+          const x=event-offset;
+          if(x<time-1e-7)continue;
+          const dense=x-contrast<.42-1e-7;
+          if(dense&&!word)continue;
+          // Each word gets a different hue. Keep the same luminance family
+          // between closely spaced words instead of flashing dark/light.
+          colors.push(colors.length?(colors.at(-1)+(dense?2:1))%8:0);
+          if(!dense)contrast=x;
+          keys.push(event);
         }
       }
-      return {first:keys[0],index:keys.findLastIndex(x=>x<=raw)};
+      const index=keys.findLastIndex(x=>x<=(word?t:raw));
+      return {first:(keys[0]??Infinity)-offset,index,color:colors[index]};
     };
   }
-  function schedule(lines,title,artist,duration,options,points=[],beats=[]){
+  function schedule(lines,title,artist,duration,options,points=[],beats=[],kicks){
     const saved=new Map(),base=plan(lines,title,artist,duration,options,beats);
     const list=markers(points).filter(p=>base.modes[p.scene]!==false);
     const automatic=plates(base,beats);
-    if(base.modes.cut)base.colorClock=colorClock(base,beats);
+    if(base.modes.cut)base.colorClock=colorClock(base,beats,kicks);
     if(base.modes.lines&&base.modes.depth&&base.modes.follow==='word'){
       base.ink=inkPlan(lines,title,artist,duration,{...base.modes,depth:false},beats);
     }
@@ -1801,9 +1803,9 @@
       '本机 · '+result.beats.length+' 个重音 · '+result.cache:'未检测到连续重音 · '+fallback);
     return result?.beats.length?result.beats:beats;
   }
-  function playbackBeats(){
-    return beatSource(window.djMode?.active&&window.currentDjBeatMap||window.currentBeatMap);
-  }
+  const playbackMap=()=>window.djMode?.active&&window.currentDjBeatMap||window.currentBeatMap;
+  const playbackBeats=()=>beatSource(playbackMap());
+  const kickTimes=rows=>Array.from(rows||[],b=>b?.time??b).filter(Number.isFinite);
 
   // The scene stays on Canvas. Only the final color, bloom and grain pass
   // uses a second surface, so losing a GPU context never takes down playback.
@@ -2675,7 +2677,7 @@
       ['#7c1641','#fff0cf'],['#a4ebd7','#082c38']
     ];
     function colorPage(cue,index,approach){
-      const [paper,ink]=cutColors[index%cutColors.length];
+      const [paper,ink]=cutColors[index]||['#fffaf1','#202125'];
       const translation=look.translation&&(cue.phrase?.translation||cue.translation);
       ctx.save();ctx.setTransform(1,0,0,1,0,0);
       ctx.globalAlpha=1;
@@ -2738,11 +2740,11 @@
       paint(selected,t,bins,rawTime,beats,rate);
       if(leavingCut&&age<.18*amount){
         // Only the paper carries over. Never superimpose two different lyrics.
-        const {index}=base.colorClock(mark.time-.001,t-age-.001,prior.mark.time);
+        const {index,color}=base.colorClock(mark.time-.001,t-age-.001,prior.mark.time);
         if(index>=0){
           ctx.save();ctx.setTransform(1,0,0,1,0,0);
           ctx.globalAlpha=.82*(1-smooth(age/(.18*amount)));
-          ctx.fillStyle=cutColors[index%cutColors.length][0];
+          ctx.fillStyle=cutColors[color][0];
           ctx.fillRect(0,0,width,height);ctx.restore();
         }
       }
@@ -2803,12 +2805,15 @@
       const cue=score.cues.findLast(v=>v.t<=t)||score.cues[0];
       let solid=false;
       if(plate==='cut'){
-        const {first,index}=score.colorClock(rawTime,t,mark.time);
+        const {first,index,color}=score.colorClock(rawTime,t,mark.time);
         if(cue.cover||t<cue.t){
           render(score,t,bins,rawTime,beats,rate,null);
+        }else if(index<0&&look.lines&&first-rawTime>1.5){
+          render(score.ink||score,t,bins,rawTime,beats,rate,{scene:'lines'});
+          if(cue.unit&&cue.phrase?.translation)inkCaption(cue.phrase,t);
         }else if(index<0&&look.lines){
           // Ease the display clock to a stop, keeping the beat clock live.
-          const remain=first-rawTime,lock=smooth(1-(remain-.13)/(first-mark.time-.13));
+          const remain=first-rawTime,lock=smooth(1-(remain-.13)/(Math.min(1.5,first-mark.time)-.13));
           const freeze=Math.max(0,.25-remain);
           const delay=freeze<.12?freeze*freeze/.24:freeze-.06;
           const inkScore=score.ink||score;
@@ -2817,7 +2822,9 @@
           const unit=inkScore.cues.findLast(v=>v.t<=t-delay);
           if(unit?.rail&&unit.phrase?.translation&&lock<.08)inkCaption(unit.phrase,t-delay);
         }else{
-          colorPage(cue,Math.max(0,index));solid=true;
+          const active=cue.unit&&t<cue.t+cue.onset?
+            score.cues.findLast(v=>v.unit&&v.t+v.onset<=t):cue;
+          colorPage(active||cue,color);solid=true;
         }
       }else if(plate)drawPlate(plate,cue,t,rawTime,bins,beats,rate,score);
       else if(frame){
@@ -3317,7 +3324,7 @@
     lyricsBox.querySelector('[data-follow-help]').textContent=tracking?
       '镜头平滑推进，优先跟随原曲词时间。普通歌词按句长估算。':'切换到逐词跟随，可调节切词速度。';
     const [verse,rest]=motionBox.querySelectorAll('small');
-    verse.textContent=settings.cut?'跳色 · 整句跟重拍，逐词跟新词。含快速换色。':settings.tide?'归潮 · 暮色海岸，按完整乐句切换。':settings.lines&&settings.depth?'随乐句穿插两种场景。':
+    verse.textContent=settings.cut?'跳色 · 整句只跟鼓点，逐词只跟新词。含快速换色。':settings.tide?'归潮 · 暮色海岸，按完整乐句切换。':settings.lines&&settings.depth?'随乐句穿插两种场景。':
       settings.lines?'全程使用双线引导。':settings.depth?'全程使用空间运镜。':'纯白背景，居中显示歌词。';
     rest.textContent=settings.orbit?'星仪 · 环绕月相，短间奏保持一个场景。':settings.record&&settings.scope?'前奏和尾奏用唱片，长间奏和纯音乐用示波器。':
       settings.record||settings.scope?'前奏、间奏、尾奏及纯音乐均使用所选场景。':'纯白背景，显示歌名与歌手。';
@@ -3415,7 +3422,7 @@
     status.textContent='正在读取音频…';
     try{
       const snapshot=structuredClone(saved),currentLines=structuredClone(window.lyricsLines||[]),currentOffset=timingOffset();
-      const currentBeats=playbackBeats(),skips=[];
+      const currentBeats=playbackBeats(),currentKicks=kickTimes(playbackMap()?.kicks),skips=[];
       for(const [index,item] of queue.entries()){
         signal.throwIfAborted();
         const title=item.name||item.title||'FlowLyrics';
@@ -3436,7 +3443,7 @@
           if(options.record)art=await coverBitmap(item);
           signal.throwIfAborted();
           const result=await encodeSong(input,{title,artist:item.artist,lines,offset,options:{...options,art},
-            points:local?.points,profile,start,end,beats:Array.from(pulses||[],b=>{
+            points:local?.points,profile,start,end,kicks:item===song?currentKicks:kickTimes(map?.kicks),beats:Array.from(pulses||[],b=>{
               if(typeof b==='number')return b;
               const {time,strength,impact,low,body,snap}=b;
               return {time,strength,impact,low,body,snap};
@@ -3481,7 +3488,7 @@
         const task=analysisTask;
         const running=task?.song===item&&task.url===url?await task.promise:null;
         const result=running||await localPulses(bytes.slice(0),signal);
-        if(result?.beats.length)options.beats=result.beats;
+        if(result?.beats.length){options.beats=result.beats;options.kicks=undefined;}
       }catch{signal.throwIfAborted()}
       signal.throwIfAborted();
     }
@@ -3564,12 +3571,12 @@
     return {target:new media.StreamTarget(stream,{chunked:true,chunkSize:4*1024*1024}),
       file:ext=>new Blob(parts,{type:'video/'+ext})};
   }
-  async function renderNative({title,artist,lines,offset,beats,pcm,port,options,points,profile,start:origin,total},progress){
+  async function renderNative({title,artist,lines,offset,beats,kicks,pcm,port,options,points,profile,start:origin,total},progress){
     const [width,height,fps]=profile;
     const surface=new OffscreenCanvas(width,height),renderer=createRenderer(surface);
     const ctx=surface.getContext('2d');
     const samples=pcm[0].length,frames=Math.ceil(samples*fps/48000);
-    const movie=schedule(lines,title,artist,total,options,points,beats);
+    const movie=schedule(lines,title,artist,total,options,points,beats,kicks);
     renderer.resize(width,height);
     function send(data,timeout=120000){
       return new Promise((resolve,reject)=>{
@@ -3630,7 +3637,7 @@
     const mp4=videoCodec==='avc',ext=mp4?'mp4':'webm';
     const surface=newSurface(),renderer=createRenderer(surface);
     renderer.resize(width,height);
-    const movie=schedule(lines,title,artist,task.total,task.options,task.points,beats);
+    const movie=schedule(lines,title,artist,task.total,task.options,task.points,beats,task.kicks);
     const sink=movieSink(media),target=sink.target;
     const output=new media.Output({target,format:mp4?new media.Mp4OutputFormat({fastStart:false}):new media.WebMOutputFormat()});
     const video=new media.CanvasSource(surface,{codec:videoCodec,bitrate});
@@ -3752,12 +3759,14 @@
     if(!song||!(a.currentSrc||a.src||a.srcObject)||a.error){stopAnalysis();visible(false);return;}
     const lyrics=window.lyricsLines||[];
     const seconds=Number.isFinite(a.duration)?a.duration:0;
-    const beats=resolvePulses(song,a,playbackBeats());
+    const mr=playbackBeats(),beats=resolvePulses(song,a,mr);
+    const kicks=settings.cut&&settings.follow==='line'&&beats===mr?playbackMap()?.kicks:undefined;
     if(source!==lyrics||length!==lyrics.length||track!==song||media!==a||
-        token!==window.trackSwitchToken||duration!==seconds||score?.beatSource!==beats){
+        token!==window.trackSwitchToken||duration!==seconds||score?.beatSource!==beats||score?.kickSource!==kicks){
       const usable=lyrics.filter(v=>v && !window.isNoLyricText?.(v.text));
       textures.clear();
-      score=schedule(usable,song.name||song.title,song.artist,seconds,{...settings,art:artwork},points,beats);
+      score=schedule(usable,song.name||song.title,song.artist,seconds,{...settings,art:artwork},points,beats,kickTimes(kicks));
+      score.kickSource=kicks;
       score.beatSource=beats;
       source=lyrics;length=lyrics.length;track=song;media=a;
       token=window.trackSwitchToken;duration=seconds;previous=undefined;

@@ -252,6 +252,24 @@ assert.equal(paletteTest.colorClock(1.2,1.2,0).index,0);
 const colorWords=schedule(timed,'','',6,{...colorOptions,follow:'word'},colorPoints,[1.2,1.7]);
 assert.equal(colorWords.colorClock(1,1,0).first,1);
 assert.equal(colorWords.colorClock(1.1,1,0).first,1.1);
+// Drum hits cannot recolor a held word. Missing drums cannot turn into words.
+assert.equal(colorWords.colorClock(1.75,1.75,0).index,0);
+assert.equal(colorWords.colorClock(2,2,0).index,1);
+const noDrums=schedule(timed,'','',6,colorOptions,colorPoints,[]);
+assert.equal(noDrums.colorClock(5,5,0).first,Infinity);
+assert.equal(noDrums.colorClock(5,5,0).index,-1);
+const drums=schedule(timed,'','',6,colorOptions,colorPoints,[1,1.5,2,3],[1.7,3.8]);
+assert.equal(drums.colorClock(1.6,1.6,0).index,-1);
+assert.equal(drums.colorClock(3.6,3.6,0).index,0);
+assert.equal(drums.colorClock(3.8,3.6,0).index,1);
+const fastWords=schedule([{t:0,text:'I see you',words:[
+  {t:0,c0:0,c1:1,d:1},{t:1,c0:2,c1:5,d:.2},{t:1.2,c0:6,c1:9,d:1}
+]}],'','',3,{...colorOptions,follow:'word'},colorPoints,[],[1.5]);
+const before=fastWords.colorClock(1.19,1.19,0),after=fastWords.colorClock(1.2,1.2,0);
+assert.equal(after.index,before.index+1);
+assert.notEqual(after.color,before.color);
+assert.equal(after.color%2,before.color%2);
+assert.deepEqual(fastWords.colorClock(1.9,1.9,0),after);
 const colorAuto=schedule(lines,'','',24,colorOptions,[],[]);
 assert.equal(colorAuto.at(0).mark.scene,'lines');
 assert.equal(colorAuto.at(5).plate,'cut');

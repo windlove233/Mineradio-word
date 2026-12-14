@@ -1,4 +1,4 @@
-param([ValidatePattern('^\d+\.\d+\.\d+(-rc\.\d+)?$')][string]$Version='1.2.3-rc.1')
+param([ValidatePattern('^\d+\.\d+\.\d+(-rc\.\d+)?$')][string]$Version='1.2.3-rc.2')
 $ErrorActionPreference='Stop'
 $banner="echo FlowLyrics $Version for Mineradio"
 if((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'FlowLyrics.cmd')) -notcontains $banner){
