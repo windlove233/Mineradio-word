@@ -1178,6 +1178,7 @@
     }
     return {distance,index};
   }
+  const scopeLead=1.36;
   const performances=new WeakMap();
   function performInk(score,view,i,t,w,h,offset){
     const {cues,rhythm}=score,shift=Math.round(offset*1000)/1000;
@@ -1193,7 +1194,7 @@
       while(first&&!cues[first-1].cover)first--;
       while(end<cues.length&&!cues[end].cover)end++;
       const start=first?cues[first].t:0;
-      const stop=cues[end]?cues[end].t-(cues[end].scope?1.36:0):Infinity;
+      const stop=cues[end]?cues[end].t-(cues[end].scope?scopeLead:0):Infinity;
       // Match the untouched interlude at both boundaries. In the lyric
       // section neither the viewport nor the predicted nib limits travel.
       const entry=first?camera(score,start,w,h,shift):null;
@@ -1278,7 +1279,10 @@
         focus+=smooth((t-end)/window(v,next)+.45);
       const p=point(cues,focus);
       const easeIn=prev?.cover?smooth((t-start)/Math.min(.7,v.span*.3)):1;
-      const easeOut=next?.cover?smooth((end-t)/Math.min(1.36,v.span*.5)):1;
+      // Scope preparation owns the camera before the instrumental cue.
+      // Reach zero framing offset and zero offset velocity at that handoff.
+      const release=next?.scope?next.t-scopeLead:end;
+      const easeOut=next?.cover?smooth((release-t)/Math.min(1.36,v.span*.5)):1;
       const strength=.68*easeIn*easeOut;
       view.x=mix(cam.x,p.x,strength);
       view.y=mix(cam.y,p.y,strength);
@@ -1307,7 +1311,7 @@
     }
     // Restore the unmodified scope entrance before its first frame.
     const upcoming=cues.find((c,j)=>j>i&&c.cover);
-    const until=upcoming?upcoming.t-t-(upcoming.scope?1.36:0):Infinity;
+    const until=upcoming?upcoming.t-t-(upcoming.scope?scopeLead:0):Infinity;
     if(until<1.25){
       const k=smooth(1-until/1.25);
       for(const name of ['head','echo','x','y','u'])view[name]=mix(view[name],cam[name],k);
@@ -1348,16 +1352,16 @@
   function scopeAt(score,t){
     const solo=score.cues[0];
     if(solo.solo)return solo.scope?{cue:solo,mix:1}:null;
-    const cue=score.scopes.find(v=>t>v.t-1.36&&t<v.t+v.span);
+    const cue=score.scopes.find(v=>t>v.t-scopeLead&&t<v.t+v.span);
     if(!cue)return null;
     const age=t-cue.t,left=cue.span-age;
     // Clear the lens before the travelling shot. Reverse the stages on exit.
     const entering=age<cue.span/2;
-    const time=entering?(cue.t===0?2.01:age+1.36):
+    const time=entering?(cue.t===0?2.01:age+scopeLead):
       (cue===score.cues.at(-1)?2.01:left);
     const ready=smooth(time/.48);
     // With no pen tips to prepare, dissolve directly into the incoming lyric.
-    const travel=score.modes.lines?smooth((time-.48)/1.53):smooth(time/1.36);
+    const travel=score.modes.lines?smooth((time-.48)/1.53):smooth(time/scopeLead);
     return {cue,age,ready,travel,entering,mix:travel};
   }
   // Only morph on the side of a break that actually borders the ink.

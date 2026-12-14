@@ -69,6 +69,20 @@ for(const follow of ['line','word']){
  assert.ok(outruns>0,follow+' can run beyond prediction');
 }
 const scoped=plan([{t:0,text:'Moon'},{t:19,text:'Back'},{t:22,text:'Stay'}],'','',25,{depth:false,scope:true,record:false},beats);
+// Framing must release before the scope starts preparing its traces.
+const boundary=scoped.scopes[0].t-1.36;
+for(const hz of [30,60,120]){
+ const positions=[-1,0,1].map(n=>{
+   const t=boundary+n/hz,cam=camera(scoped,t);
+   const view=present(scoped,cam,t,scopeAt(scoped,t));
+   if(n===0)for(const axis of ['x','y','u'])assert.equal(view[axis],cam[axis]);
+   return view;
+ });
+ for(const axis of ['x','y','z']){
+   const [a,b,c]=positions.map(p=>p[axis]);
+   assert.ok(Math.abs((c-b)-(b-a))<.5,'scope camera velocity discontinuity '+axis+' at '+hz);
+ }
+}
 let last;
 for(let f=0;f<1500;f++){
  const t=f/60,cam=camera(scoped,t),scope=scopeAt(scoped,t),view=present(scoped,cam,t,scope);
