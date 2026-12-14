@@ -61,7 +61,7 @@
     });
     return {glyphs:groups.flat(), height:rowSize*1.09*groups.length};
   }
-  const defaults={lines:true,depth:true,record:true,scope:true,tide:false,orbit:false,translation:true,delay:100,
+  const defaults={lines:true,depth:true,record:true,scope:true,tide:false,orbit:false,cut:false,translation:true,delay:100,
     theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,switchSpeed:100,follow:'line',popSpeed:100,camera:100,
     dissolve:100,frequency:24,adaptive:true,duet:false,analysis:'auto',gesture:'rhythm',intensity:100,grain:100,light:100,performance:'balanced',gpu:false};
   const choices={
@@ -74,8 +74,8 @@
   };
   const ranges={delay:[-1000,1000,50],switchSpeed:[50,200,5],weight:[300,800,100],size:[70,135,5],spacing:[-5,25,1],
     popSpeed:[50,200,5],intensity:[40,160,5],camera:[0,150,5],dissolve:[0,150,5],frequency:[8,40,2],grain:[0,150,5],light:[0,150,5]};
-  const sceneNames={auto:'自动',lines:'线条歌词',depth:'3D 歌词',tide:'归潮',record:'黑胶唱片',scope:'示波器',orbit:'星仪',plain:'纯白',out:'淡出'};
-  const versePrints=['tide'],restPrints=['orbit'];
+  const sceneNames={auto:'自动',lines:'线条歌词',depth:'3D 歌词',tide:'归潮',cut:'跳色',record:'黑胶唱片',scope:'示波器',orbit:'星仪',plain:'纯白',out:'淡出'};
+  const versePrints=['tide','cut'],restPrints=['orbit'];
   function sanitize(input){
     const result={...defaults};
     for(const key of Object.keys(defaults)){
@@ -118,7 +118,7 @@
   // or put a sliver of another scene between its wide shot and the break.
   function plates(score,beats){
     const {modes:m,cues,frames}=score,events=[];
-    if(!m.tide&&!m.orbit&&!frames.length)return events;
+    if(!m.cut&&!m.tide&&!m.orbit&&!frames.length)return events;
     const rest=['orbit','scope','record'].filter(k=>m[k]);
     const byFirst=new Map(frames.map(f=>[f.group[0],f]));
     let verse=0,pause=0;
@@ -156,6 +156,30 @@
         }while(i<end);
       }
     }
+    if(m.cut){
+      // Keep whole phrases, depth groups and instrumental transitions intact.
+      const inserts=[];
+      for(const [i,event] of events.entries()){
+        if(event.scene==='plain'&&!m.lines&&!(cues.findLast(c=>c.t<=event.time)||cues[0]).cover){
+          event.scene='cut';continue;
+        }
+        if(event.scene!=='lines'&&event.scene!=='tide')continue;
+        const end=events[i+1]?.time??score.duration;
+        const rows=cues.filter((c,j)=>!c.cover&&c.t>=event.time&&c.t<end&&(!c.unit||c.line!==cues[j-1]?.line));
+        let cursor=rows[0]?.t;
+        while(cursor<end-9){
+          const first=rows.find(c=>c.t>=cursor+4);
+          if(!first||end-first.t<5)break;
+          const back=rows.find(c=>c.t>=first.t+6);
+          if((!back||end-back.t<4)&&events[i+1]?.scene==='scope')break;
+          inserts.push({time:first.t,scene:'cut'});
+          if(!back||end-back.t<4)break;
+          inserts.push({time:back.t,scene:event.scene});
+          cursor=back.t+9;
+        }
+      }
+      events.push(...inserts);events.sort((a,b)=>a.time-b.time);
+    }
     for(const [i,event] of events.entries()){
       const before=events[i-1],after=events[i+1];
       event.fromLines=event.scene==='scope'&&before?.scene==='lines';
@@ -165,10 +189,42 @@
     }
     return events;
   }
+  // Beats use audio time. Word attacks follow the calibrated lyric clock.
+  function colorClock(score,beats){
+    const attacks=beats.filter(b=>typeof b==='number'||(b?.low??0)>=.55||
+      (b?.impact??b?.strength??1)>=.52).map(b=>b?.time??b).filter(Number.isFinite);
+    const words=score.cues.filter(c=>!c.cover).flatMap(c=>c.unit?[c.t+(c.onset||0)]:
+      c.words?.length?[c.t,...c.words.map(w=>w.t).filter(Number.isFinite)]:
+      inkSteps(c,score.modes).map(unit=>unit.t)).sort((a,b)=>a-b);
+    let lastOffset,lastStart,keys;
+    return (raw,t,start)=>{
+      const offset=Math.round((t-raw)*1000)/1000;
+      if(offset!==lastOffset||lastStart!==start){
+        lastStart=start;lastOffset=offset;
+        const time=start+(score.modes.lines?.78:0);
+        const hits=score.modes.adaptive?attacks.filter(x=>x>=time):[];
+        const syllables=words.map(x=>x-offset).filter(x=>x>=time);
+        const primary=score.modes.follow==='word'?syllables:hits;
+        const fallback=primary===hits?syllables:hits;
+        const first=primary[0]<=time+.72?primary[0]:Math.min(fallback[0]??Infinity,primary[0]??Infinity,time+.72);
+        keys=[first];
+        let j=0;
+        const extras=fallback.filter(x=>{
+          while(j<primary.length&&primary[j]<=x-.42)j++;
+          return j===primary.length||primary[j]>=x+.42;
+        });
+        for(const x of [...primary,...extras].sort((a,b)=>a-b)){
+          if(x-keys.at(-1)>=.42)keys.push(x);
+        }
+      }
+      return {first:keys[0],index:keys.findLastIndex(x=>x<=raw)};
+    };
+  }
   function schedule(lines,title,artist,duration,options,points=[],beats=[]){
     const saved=new Map(),base=plan(lines,title,artist,duration,options,beats);
     const list=markers(points).filter(p=>base.modes[p.scene]!==false);
     const automatic=plates(base,beats);
+    if(base.modes.cut)base.colorClock=colorClock(base,beats);
     if(base.modes.lines&&base.modes.depth&&base.modes.follow==='word'){
       base.ink=inkPlan(lines,title,artist,duration,{...base.modes,depth:false},beats);
     }
@@ -181,7 +237,7 @@
         const start=auto.time>0?time+(auto.time-clock):0;
         const boundary=Math.max(start,mark?.time||0);
         const info={scene,time:boundary,automatic:true};
-        if(scene==='orbit'||scene==='tide')return {score:base,mark:info,plate:scene};
+        if(scene==='orbit'||versePrints.includes(scene))return {score:base,mark:info,plate:scene};
         if(frame)return {score:base,mark:info,frame};
         if(scene==='record'&&base.modes.scope&&base.modes.orbit){
           if(!saved.has('autoRecord'))saved.set('autoRecord',plan(lines,title,artist,duration,{...options,scope:false},beats));
@@ -632,7 +688,7 @@
     }
     // Establish scene boundaries on whole lines first. Extra stops must not
     // make a verse count as dozens of scenes or manufacture instrumental gaps.
-    const split=modes.follow!=='line'&&(modes.lines||modes.depth||modes.tide);
+    const split=modes.follow!=='line'&&(modes.lines||modes.depth||modes.tide||modes.cut);
     const original=split?plan(lines,title,artist,duration,{...modes,follow:'line'},beats):null;
     if(original){
       for(const f of original.frames)for(const v of f.group)v.chapter=f.start;
@@ -2613,6 +2669,52 @@
       ctx.restore();
     }
     let dissolveLayer;
+    const cutColors=[
+      ['#2439c6','#fffbdc'],['#ffce48','#161725'],['#572491','#fff6cf'],
+      ['#ff9678','#20102b'],['#093f3b','#cfff98'],['#d5c4ff','#26163c'],
+      ['#7c1641','#fff0cf'],['#a4ebd7','#082c38']
+    ];
+    function colorPage(cue,index,approach){
+      const [paper,ink]=cutColors[index%cutColors.length];
+      const translation=look.translation&&(cue.phrase?.translation||cue.translation);
+      ctx.save();ctx.setTransform(1,0,0,1,0,0);
+      ctx.globalAlpha=1;
+      if(!approach){ctx.fillStyle=paper;ctx.fillRect(0,0,width,height);}
+      ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=approach?'#202125':ink;
+      const size=Math.min(height,width*.8);
+      const title=cue.text.trim(),face=look.font==='auto'?'"Segoe UI","Microsoft YaHei",sans-serif':cue.style[0];
+      ctx.font=Math.max(700,look.weight)+' 100px '+face;
+      ctx.letterSpacing='-2px';
+      const measure=s=>ctx.measureText(s).width;
+      let rows=[title];
+      if(measure(title)>860){
+        let best=Infinity;
+        for(const token of title.matchAll(/\s+|(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/gu)){
+          const a=title.slice(0,token.index).trim(),b=title.slice(token.index).trim();
+          if(!a||!b||/^[，。！？、；：]/.test(b))continue;
+          const span=Math.max(measure(a),measure(b));
+          if(span<best){rows=[a,b];best=span;}
+        }
+      }
+      const px=Math.min(size*(cue.unit?.196:.145)*look.size/100,width*82/Math.max(1,...rows.map(measure)),height*.34/rows.length);
+      const y=height*.5-(translation?size*.046:0);
+      if(approach){
+        const {cam,lock}=approach,p=project(cam,cue);
+        const zoom=mix(Math.min(1,scale*p.k*(cue.main.glyphs[0]?.font||20)/px),1,lock);
+        ctx.translate(width*.5+(1-lock)*p.x*scale,mix(height*.485+p.y*scale,y,lock));
+        ctx.scale(zoom,zoom);
+        ctx.globalAlpha=smooth((lock-.065)/.13);
+      }else ctx.translate(width*.5,y);
+      ctx.save();ctx.scale(px/100,px/100);
+      rows.forEach((row,j)=>ctx.fillText(row,0,(j-(rows.length-1)/2)*113));
+      ctx.restore();
+      if(translation){
+        ctx.font='500 '+size*.037+'px "Segoe UI","Microsoft YaHei",sans-serif';
+        ctx.letterSpacing=size*.003+'px';
+        ctx.fillText(translation,0,px*rows.length*.56+size*.048,width*.78);
+      }
+      ctx.restore();
+    }
     function draw(base,t,bins,rawTime,beats=playbackBeats(),rate=window.analyser?.context?.sampleRate||48000) {
       const selected=base.at?.(rawTime,t)||{score:base};
       const mark=selected.mark,age=rawTime-mark?.time;
@@ -2623,7 +2725,8 @@
         selected.frame ? .78 : .44)*amount;
       const continuous=prior?.score===selected.score&&
         ((prior?.part?.toScope&&selected.part?.fromLines)||(prior?.part?.toLines&&selected.part?.fromScope));
-      const overlap=prior&&!continuous&&age<span;
+      const leavingCut=prior?.plate==='cut'&&selected.plate!=='cut';
+      const overlap=prior&&!continuous&&!leavingCut&&age<span&&selected.plate!=='cut';
       if(overlap){
         // Lock the outgoing group, not its clock. Both cameras keep moving.
         paint(prior,prior.frame?t:Math.max(0,t-age-.001),bins,rawTime,beats,rate);
@@ -2633,6 +2736,16 @@
         dissolveLayer.getContext('2d').drawImage(canvas,0,0);
       }
       paint(selected,t,bins,rawTime,beats,rate);
+      if(leavingCut&&age<.18*amount){
+        // Only the paper carries over. Never superimpose two different lyrics.
+        const {index}=base.colorClock(mark.time-.001,t-age-.001,prior.mark.time);
+        if(index>=0){
+          ctx.save();ctx.setTransform(1,0,0,1,0,0);
+          ctx.globalAlpha=.82*(1-smooth(age/(.18*amount)));
+          ctx.fillStyle=cutColors[index%cutColors.length][0];
+          ctx.fillRect(0,0,width,height);ctx.restore();
+        }
+      }
       if(overlap){
         ctx.save();ctx.setTransform(1,0,0,1,0,0);
         const u=clamp(age/span);
@@ -2688,7 +2801,25 @@
       look=score.modes;
       let caption=1;
       const cue=score.cues.findLast(v=>v.t<=t)||score.cues[0];
-      if(plate)drawPlate(plate,cue,t,rawTime,bins,beats,rate,score);
+      let solid=false;
+      if(plate==='cut'){
+        const {first,index}=score.colorClock(rawTime,t,mark.time);
+        if(cue.cover||t<cue.t){
+          render(score,t,bins,rawTime,beats,rate,null);
+        }else if(index<0&&look.lines){
+          // Ease the display clock to a stop, keeping the beat clock live.
+          const remain=first-rawTime,lock=smooth(1-(remain-.13)/(first-mark.time-.13));
+          const freeze=Math.max(0,.25-remain);
+          const delay=freeze<.12?freeze*freeze/.24:freeze-.06;
+          const inkScore=score.ink||score;
+          const target=inkScore.cues.findLastIndex(v=>v.t<=t+remain-.19);
+          render(inkScore,t-delay,bins,rawTime-delay,beats,rate,{scene:'lines',lock,target});
+          const unit=inkScore.cues.findLast(v=>v.t<=t-delay);
+          if(unit?.rail&&unit.phrase?.translation&&lock<.08)inkCaption(unit.phrase,t-delay);
+        }else{
+          colorPage(cue,Math.max(0,index));solid=true;
+        }
+      }else if(plate)drawPlate(plate,cue,t,rawTime,bins,beats,rate,score);
       else if(frame){
         const shot=frameShot(score,t,width/scale,height/scale,beats,t-rawTime,frame);
         caption=1-shot.resolve;
@@ -2717,7 +2848,7 @@
       }
       ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;
       if(frame||plate||!cue.plain){
-        grade(rawTime);
+        if(!solid)grade(rawTime);
         fadeOut(score,rawTime);
       }
       if(mark?.scene==='out'){
@@ -2789,7 +2920,12 @@
         return;
       }
       const predicted=camera(score,t,width/scale,height/scale,t-rawTime);
-      const cam=scopeCamera(present(score,predicted,t,scope,width/scale,height/scale,t-rawTime),scope,width/scale);
+      let cam=scopeCamera(present(score,predicted,t,scope,width/scale,height/scale,t-rawTime),scope,width/scale);
+      if(part?.lock){
+        const k=part.lock,target=score.cues[part.target]||current;
+        cam={...cam,x:mix(cam.x,target.x,k),y:mix(cam.y,target.y,k),
+          u:mix(cam.u,Math.max(0,part.target),k)};
+      }
       ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
       const {memory,blue}=cam.palette;
       const wash=ctx.createLinearGradient(0,0,0,height);
@@ -2820,13 +2956,16 @@
       else trace=null;
       if(flow>0){
         ctx.save();
-        if(!scope)drawTrail(score,cam,flow,rawTime);
+        const lock=part?.lock||0;
+        if(!scope)drawTrail(score,cam,flow*(1-.76*lock),rawTime);
         const i=score.rail?score.cues.indexOf(current):floor(cam.u),level=energy(bins);
         for(let j=Math.max(0,i-3);j<=Math.min(score.cues.length-1,i+2);j++){
           const cue=score.cues[j];
-          if(!cue.framed&&!cue.scope&&!cue.plain)drawCue(cue,j,cam,t,level,flow);
+          const opacity=1-smooth(lock/(cue===current ? .08 : .58));
+          if(opacity&&!cue.framed&&!cue.scope&&!cue.plain)drawCue(cue,j,cam,t,level,flow*opacity);
         }
         ctx.restore();
+        if(lock)colorPage(current,0,{cam,lock});
       }
       if(shot)drawFrame(shot);
       if(flow>0&&!scope){
@@ -3028,7 +3167,7 @@
     ${slider('popSpeed','切词速度')}
     <small data-follow-help></small></fieldset>`;
   motionBox.innerHTML=`<fieldset><legend>歌词场景</legend>
-    <div>${toggle('lines','线条歌词')}${toggle('depth','3D 歌词')}${toggle('tide','归潮')}</div>
+    <div>${toggle('lines','线条歌词')}${toggle('depth','3D 歌词')}${toggle('tide','归潮')}${toggle('cut','跳色')}</div>
     <small></small></fieldset>
     <fieldset><legend>间奏场景</legend>
     <div>${toggle('record','黑胶唱片')}${toggle('scope','示波器')}${toggle('orbit','星仪')}</div>
@@ -3178,7 +3317,7 @@
     lyricsBox.querySelector('[data-follow-help]').textContent=tracking?
       '镜头平滑推进，优先跟随原曲词时间。普通歌词按句长估算。':'切换到逐词跟随，可调节切词速度。';
     const [verse,rest]=motionBox.querySelectorAll('small');
-    verse.textContent=settings.tide?'归潮 · 暮色海岸，按完整乐句切换。':settings.lines&&settings.depth?'随乐句穿插两种场景。':
+    verse.textContent=settings.cut?'跳色 · 整句跟重拍，逐词跟新词。含快速换色。':settings.tide?'归潮 · 暮色海岸，按完整乐句切换。':settings.lines&&settings.depth?'随乐句穿插两种场景。':
       settings.lines?'全程使用双线引导。':settings.depth?'全程使用空间运镜。':'纯白背景，居中显示歌词。';
     rest.textContent=settings.orbit?'星仪 · 环绕月相，短间奏保持一个场景。':settings.record&&settings.scope?'前奏和尾奏用唱片，长间奏和纯音乐用示波器。':
       settings.record||settings.scope?'前奏、间奏、尾奏及纯音乐均使用所选场景。':'纯白背景，显示歌名与歌手。';

@@ -310,8 +310,9 @@
    el('flow-remember').click();
    const timeline=el('flowlyrics-motion');
    const framesSeen=new Set();
-   for(const key of ['tide','orbit']){
+   for(const key of ['tide','orbit','cut']){
      check(!option(key).checked,key+' off on upgrade');
+     if(key==='cut')window.currentBeatMap={beats:[1,2,3,4,5]};
      option(key).click();
      timeline.querySelector('.flow-time input').value='0:00';
      timeline.querySelector('.flow-time select').value=key;
@@ -323,6 +324,7 @@
      check(!framesSeen.has(still)&&stage.toDataURL()===still,key+' deterministic on seek');
      framesSeen.add(still);
      timeline.querySelector('li button:last-child').click();
+     if(key==='cut')window.currentBeatMap=savedMap;
      option(key).click();await tick();
      check(stage.toDataURL()===beforeStyle,key+' restores original scene');
    }

@@ -239,3 +239,23 @@ for(const follow of ['line','word']){
   }
 }
 console.log('PASS preferences, profiles, scene gates, timeline seeking, music response and typography');
+const colorPoints=[{time:0,scene:'cut'}];
+const colorOptions={cut:true,lines:true,depth:false};
+const paletteTest=schedule(timed,'','',6,colorOptions,colorPoints,[1.2,1.25,1.8,2.4]);
+assert.equal(sanitize({}).cut,false);
+assert.equal(paletteTest.at(1).plate,'cut');
+assert.equal(paletteTest.colorClock(1.19,1.19,0).index,-1);
+assert.equal(paletteTest.colorClock(1.2,1.2,0).index,0);
+assert.equal(paletteTest.colorClock(1.26,1.26,0).index,0);
+assert.ok(paletteTest.colorClock(2.5,2.5,0).index>=2);
+assert.equal(paletteTest.colorClock(1.2,1.2,0).index,0);
+const colorWords=schedule(timed,'','',6,{...colorOptions,follow:'word'},colorPoints,[1.2,1.7]);
+assert.equal(colorWords.colorClock(1,1,0).first,1);
+assert.equal(colorWords.colorClock(1.1,1,0).first,1.1);
+const colorAuto=schedule(lines,'','',24,colorOptions,[],[]);
+assert.equal(colorAuto.at(0).mark.scene,'lines');
+assert.equal(colorAuto.at(5).plate,'cut');
+assert.equal(colorAuto.at(12).mark.scene,'lines');
+assert.equal(schedule([], '', '', 20,colorOptions,[],[]).at(2).plate,undefined);
+assert.equal(schedule(lines,'','',24,{...colorOptions,cut:false},colorPoints,[]).at,undefined);
+console.log('PASS color timing, offset, grouped onsets, scene gates and line return');
