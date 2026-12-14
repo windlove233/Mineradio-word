@@ -231,6 +231,14 @@
    check(option('gesture').value==='classic','classic gesture selectable');
    setFlow('gesture','rhythm');await tick();
    check(option('gesture').value==='rhythm','rhythm gesture restored');
+   const savedMap=window.currentBeatMap;
+   window.currentBeatMap={beats:Array.from({length:48},(_,i)=>({time:i*.36,impact:.8,strength:.9,low:.7}))};
+   audio.currentTime=1.5;await tick();
+   const movingNib=stage.toDataURL();
+   audio.currentTime=3.3;await tick();audio.currentTime=1.5;await tick();
+   check(stage.toDataURL()===movingNib,'beat-driven ink returns to same frame');
+   window.currentBeatMap=savedMap;await tick();
+   check(stage.toDataURL()!==movingNib,'beat-driven reveal changes line rendering');
    const beforeStyle=stage.toDataURL();
    setFlow('switchSpeed','150');await tick();
    check(stage.toDataURL()!==beforeStyle&&option('switchSpeed').parentElement.querySelector('output').textContent==='150%','switch speed in paused preview');

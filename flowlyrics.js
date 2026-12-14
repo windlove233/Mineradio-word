@@ -249,7 +249,21 @@
       const last=pulses[lo-1];
       return {kick,echo,bass,air,age:last?t-last.t:Infinity,hit:last?.hit||0};
     }
-    const map={count:beats.length,at};
+    // Compare successive beat periods, not absolute BPM alone. A sudden
+    // double-time section and a steady fast verse should feel different.
+    const times=pulses.map(p=>p.t);
+    function drive(t){
+      const count=danceBeat(times,t),j=clamp(floor(count),0,times.length-2);
+      const period=times[j+1]-times[j],i=Math.max(0,j-6);
+      const baseline=j>i?(times[j]-times[i])/(j-i):period;
+      const rise=smooth((baseline/period-1.03)/.55);
+      // A regular downbeat is an accent, not a new acceleration every bar.
+      const previous=Math.max(pulses[j-1]?.hit||0,pulses[j-4]?.hit||0);
+      const gain=j>0?smooth((pulses[j].hit-previous-.15)/.52):0;
+      const active=smooth((t-times[0]+.24)/.24)*smooth((times.at(-1)+.85-t)/.85);
+      return {count,rise:Math.max(rise,gain*.84)*active,pace:active*smooth((.88-period)/.56)};
+    }
+    const map={count:beats.length,at,drive};
     envelopes.set(beats,map);
     return map;
   }
@@ -921,6 +935,102 @@
     cam.echo=mix(values[k][1],values[k+1][1],frame-k);
     return cam;
   }
+  // Measure both existing curves in world units. Equal increments in lyric
+  // index can be a tight turn or a long straight across an entire screen.
+  function measureInk(cues,grey){
+    const steps=cues[0].rail?8:36;
+    const lengths=[0];
+    let a=trail(cues,-2,grey);
+    for(let j=1;j<=(cues.length+4)*steps;j++){
+      const b=trail(cues,j/steps-2,grey);
+      lengths.push(lengths.at(-1)+Math.max(.001,Math.hypot(b.x-a.x,b.y-a.y)));
+      a=b;
+    }
+    function distance(u){
+      const x=(u+2)*steps,j=clamp(floor(x),0,lengths.length-2);
+      return mix(lengths[j],lengths[j+1],x-j);
+    }
+    function index(d){
+      let l=0,r=lengths.length-1;
+      while(r-l>1){
+        const m=(l+r)>>>1;
+        if(lengths[m]<=d)l=m;else r=m;
+      }
+      return (l+(d-lengths[l])/(lengths[r]-lengths[l]))/steps-2;
+    }
+    return {distance,index};
+  }
+  const performances=new WeakMap();
+  function performInk(score,view,i,t,w,h,offset){
+    const {cues,rhythm}=score,shift=Math.round(offset*1000)/1000;
+    let performance=performances.get(score);
+    if(!performance||performance.w!==w||performance.h!==h||performance.shift!==shift){
+      const arcs=performance?.arcs||[measureInk(cues,false),measureInk(cues,true)];
+      performance={w,h,shift,arcs,runs:new Map()};
+      performances.set(score,performance);
+    }
+    let run=performance.runs.get(i);
+    if(!run){
+      let first=i,end=i+1;
+      while(first&&!cues[first-1].cover)first--;
+      while(end<cues.length&&!cues[end].cover)end++;
+      const start=first?cues[first].t:0;
+      const stop=cues[end]?cues[end].t-(cues[end].scope?1.36:0):Infinity;
+      // Match the untouched interlude at both boundaries. In the lyric
+      // section neither the viewport nor the predicted nib limits travel.
+      const entry=first?camera(score,start,w,h,shift):null;
+      const exit=cues[end]?camera(score,stop,w,h,shift):null;
+      const pens=performance.arcs.map((arc,j)=>{
+        const name=j?'echo':'head';
+        const from=arc.distance(entry?entry[name]:first-(j?.66:.46));
+        const to=exit?arc.distance(exit[name]):Infinity;
+        return {name,arc,from,to,values:[from],speed:42};
+      });
+      run={first,end,start,stop,pens,cursor:first,energy:0,surge:0};
+      for(let n=first;n<end;n++)performance.runs.set(n,run);
+    }
+    const {pens,start,stop,end}=run;
+    if(t>=stop||stop<=start){Object.assign(view,camera(score,t,w,h,shift));return;}
+    const hz=40,frame=Math.max(0,t-start)*hz,k=floor(frame);
+    // Integrate on audio time, never animation frames. The lead survives
+    // line breaks. Slow passages still move, even after the pen leaves view.
+    while(pens[0].values.length<=k+1){
+      const time=start+pens[0].values.length/hz;
+      while(run.cursor+1<end&&time>=cues[run.cursor+1].t)run.cursor++;
+      const v=cues[run.cursor],f=clamp((time-v.t)/v.span);
+      const beat=rhythm.at(time-shift),drive=rhythm.drive(time-shift);
+      const accent=Math.max(beat.kick,beat.echo*.8);
+      const power=.46*beat.bass+.54*beat.hit*smooth(1-beat.age/1.1);
+      run.energy+=.055*(power-run.energy);
+      const attack=Math.max(drive.rise,smooth((accent-run.energy-.21)/.54));
+      run.surge=Math.max(attack,run.surge*.973);
+      for(const [j,pen] of pens.entries()){
+        const {arc,values,from,to}=pen,prev=values.at(-1);
+        const base=mix(arc.distance(run.cursor),arc.distance(run.cursor+1),f);
+        const stride=(arc.distance(run.cursor+1)-arc.distance(run.cursor))/v.span;
+        const swing=sin(drive.count*Math.PI/5+.6)*(j?-1:1);
+        const pulse=j?beat.echo:beat.kick;
+        const energy=smooth((run.energy-.23)/.42);
+        const lead=(score.rail?-93:-201)+123*swing+energy*60+drive.pace*25
+          +run.surge*(j?440:620)*(.72+.28*swing);
+        const cruise=Math.min(265,stride)*(.62+.4*drive.pace);
+        const glide=16+7*drive.pace+5*(1+swing)+17*pulse;
+        const speed=Math.max(glide,cruise+1.35*(base+lead-prev)+pulse*140);
+        pen.speed+=(speed-pen.speed)*(speed>pen.speed?.155:.083);
+        let d=prev+pen.speed/hz;
+        if(Number.isFinite(to)){
+          const remaining=Math.max(0,stop-time);
+          const reserve=Math.min(24,(to-from)/(stop-start)*.55);
+          const ceiling=to-reserve*remaining;
+          const weight=smooth(1-remaining/Math.min(2.1,stop-start));
+          d=mix(Math.min(d,ceiling),ceiling,weight*.075);
+          if(remaining<.32)d=mix(d,ceiling,smooth(1-remaining/.32));
+        }
+        values.push(d);
+      }
+    }
+    for(const {name,arc,values} of pens)view[name]=arc.index(mix(values[k],values[k+1],frame-k));
+  }
   // Only the visible portion of each path changes here. The prediction
   // clock, world coordinates and history used by camera() remain untouched.
   function present(score,cam,t,scope,w=496,h=310,offset=0){
@@ -930,6 +1040,30 @@
     const v=cues[i],next=cues[i+1];
     if(v.solo||v.cover)return cam;
     const view={...cam};
+    if(!rail){
+      // Keep the reading line near the optical centre through the last
+      // syllable. Cross the gap on a gently rounded, shorter camera move.
+      const prev=cues[i-1];
+      const start=v.t,end=v.t+v.span;
+      const window=(a,b)=>Math.min(1.56,.65*Math.min(a.span,b.span))*100/Math.max(80,score.modes.switchSpeed);
+      let focus=i;
+      if(prev&&!prev.cover&&t<start+window(prev,v)*.55)
+        focus-=1-smooth((t-start)/window(prev,v)+.45);
+      if(next&&!next.cover&&t>end-window(v,next)*.45)
+        focus+=smooth((t-end)/window(v,next)+.45);
+      const p=point(cues,focus);
+      const easeIn=prev?.cover?smooth((t-start)/Math.min(.7,v.span*.3)):1;
+      const easeOut=next?.cover?smooth((end-t)/Math.min(1.36,v.span*.5)):1;
+      const strength=.68*easeIn*easeOut;
+      view.x=mix(cam.x,p.x,strength);
+      view.y=mix(cam.y,p.y,strength);
+      view.u=mix(cam.u,focus,strength);
+    }
+    if(score.rhythm){
+      performInk(score,view,i,t,w,h,offset);
+      return view;
+    }
+    // Without beat analysis retain RC2 timing.
     if(rail){
       // Two strictly increasing reading clocks. The faster pen trades
       // places with the slower one without retracting an existing stroke.
@@ -945,25 +1079,6 @@
       const reveal=grey=>mix(key(i,grey),key(i+1,grey),route);
       view.head=Math.min(cam.head,reveal(false));
       view.echo=Math.min(cam.echo,reveal(true));
-      // Keep the reading line near the optical centre through the last
-      // syllable. Cross the gap on a gently rounded, shorter camera move.
-      {
-        const prev=cues[i-1];
-        const start=v.t,end=v.t+v.span;
-        const window=(a,b)=>Math.min(1.56,.65*Math.min(a.span,b.span))*100/Math.max(80,score.modes.switchSpeed);
-        let focus=i;
-        if(prev&&!prev.cover&&t<start+window(prev,v)*.55)
-          focus-=1-smooth((t-start)/window(prev,v)+.45);
-        if(next&&!next.cover&&t>end-window(v,next)*.45)
-          focus+=smooth((t-end)/window(v,next)+.45);
-        const p=point(cues,focus);
-        const easeIn=prev?.cover?smooth((t-start)/Math.min(.7,v.span*.3)):1;
-        const easeOut=next?.cover?smooth((end-t)/Math.min(1.36,v.span*.5)):1;
-        const strength=.68*easeIn*easeOut;
-        view.x=mix(cam.x,p.x,strength);
-        view.y=mix(cam.y,p.y,strength);
-        view.u=mix(cam.u,focus,strength);
-      }
     }
     // Restore the unmodified scope entrance before its first frame.
     const upcoming=cues.find((c,j)=>j>i&&c.cover);
@@ -1451,11 +1566,12 @@
         }
         // Sweep ink pressure along the existing stroke. On the word rail
         // use world distance so short words do not stall the accent.
-        const phase=(beat?.age-(grey?.085:0))/.46;
-        if(phase>0&&phase<1&&beat.hit>0){
-          const crest=(grey?-.38:-.56)+phase*(grey?.94:1.25);
+        const sweep=beat?score.rhythm.drive(rawTime-(grey?.095:0)).count:0;
+        const phase=sweep-floor(sweep);
+        if(phase>0&&phase<1&&beat?.hit>0&&beat.age<1.6){
+          const crest=-1.32+phase*2.86;
           const index=d=>rail?rail.index(cam.x+d*258):cam.u+d;
-          const left=Math.max(rear,index(crest-.32)),right=Math.min(tip,index(crest+.32));
+          const left=Math.max(rear,index(crest-.47)),right=Math.min(tip,index(crest+.47));
           if(right<=left)continue;
           const wave=Array.from({length:40},(_,i)=>at(mix(left,right,i/39)));
           const a=wave[0],b=wave.at(-1);
@@ -1464,7 +1580,7 @@
           const brush=ctx.createLinearGradient(a.x,a.y,b.x,b.y);
           brush.addColorStop(0,color+'00');brush.addColorStop(.56,color);brush.addColorStop(1,color+'00');
           ctx.strokeStyle=brush;
-          stroke(wave,alpha*Math.sqrt(beat.hit)*sin(Math.PI*phase),grey?1.65:2.1);
+          stroke(wave,alpha*Math.sqrt(beat.hit)*sin(Math.PI*phase),grey?1.85:2.56);
         }
       }
       ctx.strokeStyle=ink;

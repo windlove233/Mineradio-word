@@ -49,11 +49,14 @@ console.log('PASS rhythm, late echo, seek equivalence, immutable paths, hold anc
 const {present,scopeAt,project}=require('../flowlyrics.js');
 for(const follow of ['line','word']){
  const s=make({follow});
- let prev=null,ahead=0,behind=0,swaps=0;
+ let prev=null,ahead=0,behind=0,swaps=0,outruns=0;
  for(let f=0;f<3600;f++){
    const t=f/60,cam=camera(s,t),snapshot={...cam},view=present(s,cam,t);
    assert.deepEqual(cam,snapshot);
-   assert.ok(view.head<=cam.head&&view.echo<=cam.echo);
+   // RC2 used the predicted nib as a hard limit. Strong phrases may now
+   // outrun it, without modifying the prediction or reversing either tip.
+   assert.ok(Number.isFinite(view.head+view.echo));
+   if(view.head>cam.head||view.echo>cam.echo)outruns++;
    if(prev){
      assert.ok(view.head>=prev.head-1e-9&&view.echo>=prev.echo-1e-9,'continuous forward reveal');
      if((view.head-view.echo)*(prev.head-prev.echo)<0)swaps++;
@@ -63,6 +66,7 @@ for(const follow of ['line','word']){
    prev=view;
  }
  assert.ok(ahead>300&&behind>300&&swaps>5,follow+' must overtake and fall behind');
+ assert.ok(outruns>0,follow+' can run beyond prediction');
 }
 const scoped=plan([{t:0,text:'Moon'},{t:19,text:'Back'},{t:22,text:'Stay'}],'','',25,{depth:false,scope:true,record:false},beats);
 let last;
@@ -82,3 +86,40 @@ for(let f=0;f<3600;f++){
 }
 assert.ok(newError<oldError*.85);
 console.log('PASS visible pen exchange, original scope, immutable prediction, lyric centering',newError/oldError);
+
+// Slow verse, double-time lift, then release. The same clock must be
+// reconstructed after a seek, changing the preview size or a timing edit.
+const phrases=Array.from({length:12},(_,i)=>({t:i*3,text:'We watch the moon'}));
+const change=[];
+for(let t=0;t<36;){
+ const fast=t>=12&&t<21;
+ change.push({time:t,strength:fast?.9:.18,low:fast?.8:.2});
+ t+=fast?.32:.8;
+}
+for(const follow of ['line','word']){
+ const compile=()=>plan(phrases,'','',36,{depth:false,follow},change);
+ const s=compile();
+ const show=(score,t,w=496,offset=0)=>present(score,camera(score,t,w,310,offset),t,null,w,310,offset);
+ let prev,quiet=0,lift=0,left=false,returned=false;
+ for(let n=0;n<=36*120;n++){
+   const t=n/120,cam=show(s,t),p=trail(s.cues,cam.head);
+   const q=project(cam,p);
+   if(prev){
+     const distance=Math.hypot(p.x-prev.x,p.y-prev.y);
+     assert.ok(distance>0,'visible ink must keep moving through a long hold');
+     if(t>10&&t<=12)quiet+=distance;
+     if(t>12&&t<=14)lift+=distance;
+   }
+   if(t>12&&t<21&&Math.abs(q.x)>248)left=true;
+   if(left&&Math.abs(q.x)<130)returned=true;
+   prev=p;
+ }
+ assert.ok(lift>quiet*2,follow+' must accelerate on a tempo lift');
+ assert.ok(left&&returned,follow+' can leave and re-enter the shot');
+ for(const t of [34.6,13.9,3.7,16.15]){
+   const before=show(s,t);
+   assert.deepEqual(show(s,t,880,.19),show(compile(),t,880,.19));
+   assert.deepEqual(show(s,t),before);
+ }
+}
+console.log('PASS continuous musical clock, acceleration, offscreen travel, return and deterministic replay');
