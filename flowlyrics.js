@@ -63,7 +63,7 @@
   }
   const defaults={lines:true,depth:true,record:true,scope:true,tide:false,orbit:false,translation:true,delay:100,
     theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,switchSpeed:100,follow:'line',popSpeed:100,camera:100,
-    dissolve:100,frequency:24,adaptive:true,analysis:'auto',gesture:'rhythm',intensity:100,grain:100,light:100,performance:'balanced',gpu:false};
+    dissolve:100,frequency:24,adaptive:true,duet:false,analysis:'auto',gesture:'rhythm',intensity:100,grain:100,light:100,performance:'balanced',gpu:false};
   const choices={
     analysis:{auto:'自动 · MR 优先',local:'本地文件优先',mr:'仅 MR'},
     gesture:{rhythm:'律动 · 1.2',classic:'经典 · 1.1'},
@@ -361,7 +361,44 @@
       const mid=map.at(v.t+v.span*.5),edge=map.at(v.t);
       v.colour={bass:Math.sqrt((edge.bass+mid.bass)*.5),air:Math.sqrt((edge.air+mid.air)*.5)};
     }
+    if(map&&modes.duet)duets.set(cues,composeDuet(cues,beats,map));
     return map;
+  }
+  // Keep the interaction separate from the camera's prediction path.
+  // Choose a handoff on a phrase boundary or an accent, skipping subdivisions.
+  const duets=new WeakMap();
+  function composeDuet(cues,beats,map){
+    const keys=[];
+    let i=0;
+    for(const b of beats){
+      const t=b?.time??b;
+      if(!Number.isFinite(t)||t<0)continue;
+      while(i+1<cues.length&&cues[i+1].t<=t)i++;
+      const cue=cues[i],last=keys.at(-1);
+      if(cue.cover)continue;
+      const hit=map.at(t),gap=t-(last?.t??-Infinity);
+      const phrase=t-cue.t<.32&&(!cue.unit||cues[i-1]?.line!==cue.line);
+      if(gap<1.15||gap<2.65&&!phrase&&hit.hit<.68)continue;
+      keys.push({t,sign:keys.length%2?-1:1,hit:hit.hit,air:hit.air,bass:hit.bass,
+        weave:hit.hit>.63&&gap<2.65});
+    }
+    function sample(t){
+      let lo=0,hi=keys.length;
+      while(lo<hi){
+        const m=(lo+hi)>>>1;
+        if(keys[m].t<=t)lo=m+1;else hi=m;
+      }
+      if(!lo)return null;
+      const key=keys[lo-1],next=keys[lo],age=t-key.t;
+      const ease=smooth(age/.68),phase=clamp(age/Math.min(3,next?next.t-key.t:3));
+      const fade=1-smooth((age-1.6)/1.5);
+      const previous=keys[lo-2];
+      const prior=previous?previous.sign*(1-smooth((key.t-previous.t-1.6)/1.5))*(.36+.64*previous.hit):0;
+      const hand=mix(prior,key.sign*(.36+.64*key.hit),ease)*fade;
+      const arc=sin(Math.PI*phase)**2*key.sign;
+      return {hand,arc,key};
+    }
+    return sample;
   }
   function arrange(cues,beats,modes){
     const repeats=new Map(),pulses=beats||[];
@@ -947,6 +984,90 @@
     }
     return p;
   }
+  // Sample by world position, never the current frame. The taper at both
+  // ends of a verse leaves the existing interlude and its tail intact.
+  function duetTrail(cues,u,grey=false){
+    const p=trail(cues,u,grey),sample=duets.get(cues);
+    if(!sample||u<0||u>=cues.length-1)return p;
+    const i=floor(u),a=cues[i],b=cues[i+1],f=u-i;
+    if(a.cover||b.cover)return p;
+    const hold=a.span>3.6&&!a.rail;
+    const state=sample(mix(a.t,b.t,hold?.5:f));
+    if(!state)return p;
+    const {arc,key}=state;
+    let space=1;
+    for(const v of [a,b]){
+      const dx=Math.abs(p.x-v.x);
+      const width=v.run??(v.extent||0)*.5;
+      const margin=Math.max(dx-width,Math.abs(p.y-v.y)-(v.height||0)*.5);
+      const influence=1-smooth((Math.abs(u-(v===a?i:i+1))-.7)/.3);
+      space=Math.min(space,mix(1,smooth((margin-5)/40),influence));
+    }
+    if(i===0||cues[i-1].cover)space*=smooth(f);
+    if(!cues[i+2]||cues[i+2].cover)space*=smooth(1-f);
+    // Keep a single arc across fast words, without rippling at each token.
+    const envelope=a.rail?1:smooth(Math.min(f,1-f)/.22);
+    const wave=hold?key.sign*sin(Math.PI*f)**2:arc*envelope;
+    const bend=wave*space*(a.rail?12:22);
+    if(grey){
+      const close=space*envelope*(hold?1:Math.abs(arc))*(key.weave?.74:.58*(1-key.hit));
+      p.y=mix(p.y,trail(cues,u,false).y,close);
+    }
+    p.y+=bend*(grey?-(.42+.75*key.air):.5+.65*key.bass)*(key.weave?1:.5);
+    return p;
+  }
+  // A small loop belongs to the stroke itself. Reserve space once, after
+  // typesetting. Only the solid pen spends extra arc length drawing it.
+  const hearts=new WeakMap();
+  function heartSpans(cues){
+    if(!duets.has(cues))return null;
+    if(hearts.has(cues))return hearts.get(cues);
+    const spans=new Map();
+    let previous=-Infinity;
+    for(let i=0;i<cues.length-1&&spans.size<3;i++){
+      const a=cues[i],b=cues[i+1];
+      if(a.cover||b.cover||a.t-previous<32||a.span<(a.rail?.65:1.6))continue;
+      if(!/\blove\b|[爱愛]/iu.test(a.text+' '+(a.translation||'')))continue;
+      const size=a.rail?12:18;
+      for(const f of [.51,.43,.59,.34,.66]){
+        const center=i+f,p=duetTrail(cues,center);
+        const l=duetTrail(cues,center-.2),r=duetTrail(cues,center+.2);
+        if(Math.abs(r.x-l.x)<size*2.7||Math.abs(r.y-l.y)>Math.abs(r.x-l.x)*.89)continue;
+        const crowded=cues.slice(Math.max(0,i-2),i+4).some(v=>
+          Math.abs(p.x-v.x)<v.extent*.5+size*1.4+7&&
+          Math.abs(p.y-size-v.y)<v.height*.5+size+9);
+        if(crowded)continue;
+        spans.set(i,{center,p,size,dir:Math.sign(r.x-l.x)});
+        previous=a.t;break;
+      }
+    }
+    hearts.set(cues,spans);
+    return spans;
+  }
+  const heartCurve=[
+    [0,0,.46,-.28,1.12,-.82,.98,-1.36],
+    [.98,-1.36,.84,-1.95,.17,-1.9,-.04,-1.28],
+    [-.04,-1.28,-.24,-1.93,-1.04,-1.87,-1.03,-1.24],
+    [-1.03,-1.24,-1.02,-.64,-.38,-.32,0,0]
+  ];
+  function visibleTrail(cues,u,grey=false){
+    const loop=!grey&&heartSpans(cues)?.get(floor(u));
+    if(!loop||Math.abs(u-loop.center)>=.22)return duetTrail(cues,u,grey);
+    const {center,p,size,dir}=loop,d=u-center;
+    if(Math.abs(d)>.115){
+      const f=(Math.abs(d)-.115)/.105;
+      const offset=.105*f+.115*smooth(f);
+      const q=duetTrail(cues,center+Math.sign(d)*offset);
+      // Round the approach and departure into the crossing at the point.
+      q.y=mix(p.y+size*.95*f,q.y,smooth(f));
+      return q;
+    }
+    const phase=clamp((d+.115)/.23)*4,j=Math.min(3,floor(phase));
+    const a=heartCurve[j],t=phase-j,s=1-t;
+    const bez=k=>s*s*s*a[k]+3*s*s*t*a[k+2]+3*s*t*t*a[k+4]+t*t*t*a[k+6];
+    const x=bez(0),y=bez(1);
+    return {x:p.x+dir*size*(x-.18*y),y:p.y+size*(y+.18*x),z:p.z};
+  }
   function pose(score,t) {
     let u=score.position(t);
     // A short symmetric shutter softens abrupt changes in camera velocity.
@@ -1035,11 +1156,11 @@
   // Measure both existing curves in world units. Equal increments in lyric
   // index can be a tight turn or a long straight across an entire screen.
   function measureInk(cues,grey){
-    const steps=cues[0].rail?8:36;
+    const steps=!grey&&heartSpans(cues)?.size?144:cues[0].rail?8:36;
     const lengths=[0];
-    let a=trail(cues,-2,grey);
+    let a=visibleTrail(cues,-2,grey);
     for(let j=1;j<=(cues.length+4)*steps;j++){
-      const b=trail(cues,j/steps-2,grey);
+      const b=visibleTrail(cues,j/steps-2,grey);
       lengths.push(lengths.at(-1)+Math.max(.001,Math.hypot(b.x-a.x,b.y-a.y)));
       a=b;
     }
@@ -1086,7 +1207,7 @@
       run={first,end,start,stop,pens,cursor:first,energy:0,surge:0};
       for(let n=first;n<end;n++)performance.runs.set(n,run);
     }
-    const {pens,start,stop,end}=run,gain=score.modes.intensity/100;
+    const {pens,start,stop,end}=run,gain=score.modes.intensity/100,duet=duets.get(cues);
     if(t>=stop||stop<=start){Object.assign(view,camera(score,t,w,h,shift));return;}
     const hz=40,frame=Math.max(0,t-start)*hz,k=floor(frame);
     // Integrate on audio time, never animation frames. The lead survives
@@ -1101,11 +1222,12 @@
       run.energy+=.055*(power-run.energy);
       const attack=Math.max(drive.rise,smooth((accent-run.energy-.21)/.54));
       run.surge=rhythm.local?Math.max(drive.rise,run.surge*.935):Math.max(attack,run.surge*.973);
+      const pair=duet?.(time-shift);
       for(const [j,pen] of pens.entries()){
         const {arc,values,from,to}=pen,prev=values.at(-1);
         const base=mix(arc.distance(run.cursor),arc.distance(run.cursor+1),f);
         const stride=(arc.distance(run.cursor+1)-arc.distance(run.cursor))/v.span;
-        const swing=sin(drive.count*Math.PI/5+.6)*(j?-1:1);
+        const swing=(duet?(pair?.hand||0):sin(drive.count*Math.PI/5+.6))*(j?-1:1);
         const pulse=j?beat.echo:beat.kick;
         const energy=smooth((run.energy-.23)/.42);
         // On sustained lines the camera has less distance to catch up.
@@ -1117,7 +1239,8 @@
           +run.surge*(j?440:620)*(.72+.28*swing)*gain;
         const cruise=Math.min(265,stride)*(.62+.4*drive.pace);
         const glide=(16+7*drive.pace+5*(1+swing)+17*pulse)*(rhythm.local?.55+.45*travel:1);
-        const speed=Math.max(glide,cruise+1.35*(base+lead-prev)+pulse*140*gain);
+        const push=duet?(.55+.45*(j?beat.air:beat.bass))*(1+.32*swing):1;
+        const speed=Math.max(glide,cruise+1.35*(base+lead-prev)+pulse*140*gain*push);
         pen.speed+=(speed-pen.speed)*(speed>pen.speed?.155:.083);
         let d=prev+pen.speed/hz;
         if(Number.isFinite(to)){
@@ -1285,7 +1408,7 @@
     for(let j=0;j<=480;j++){
       const q=(j-240)/240;
       const u=cam.u+(q<0?(cam.u-rear)*q*(.25+.75*q*q):(tip-cam.u)*q);
-      const p=project(cam,trail(cues,u,grey));
+      const p=project(cam,visibleTrail(cues,u,grey));
       p.alpha=smooth((u-rear)/1.16);
       points.push(p);
     }
@@ -1472,7 +1595,7 @@
   }
   const lyricTime=(raw,offset=0,delay=100)=>Math.max(0,raw+offset-delay/1000);
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={analysePCM,validPulses,wantsAnalysis,beatSource,present,wordLife,sceneScope,preferences,sanitize,markers,songKey,schedule,scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={visibleTrail,analysePCM,validPulses,wantsAnalysis,beatSource,present,wordLife,sceneScope,preferences,sanitize,markers,songKey,schedule,scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   // Run the same scene code in a dedicated worker when WebCodecs is available.
@@ -1744,16 +1867,24 @@
         ctx.strokeStyle=grey?'#797c80':'#202125';
         const path=cache[+grey];
         const at=(u,n)=>{
-          if(n===undefined)return project(cam,trail(cues,u,grey));
+          if(n===undefined)return project(cam,visibleTrail(cues,u,grey));
           if(!path.has(n)){
             if(path.size>=2048)path.delete(path.keys().next().value);
-            path.set(n,trail(cues,u,grey));
+            path.set(n,visibleTrail(cues,u,grey));
           }
           return project(cam,path.get(n));
         };
+        const loops=!grey&&heartSpans(cues);
         let points=[at(rear)],last=0;
         for(let n=floor(rear*grid)+1;n<=Math.ceil(tip*grid);n++){
           const u=Math.min(tip,n/grid);
+          const loop=loops&&loops.get(floor(u));
+          if(loop&&Math.abs(u-loop.center)<.24){
+            for(let j=1;j<4;j++){
+              const k=n-1+j/4;
+              if(k/grid>rear&&k/grid<u)points.push(at(k/grid,k));
+            }
+          }
           const fade=smooth((cues[0].rail?u-rear:u-cam.u+3.8+width/scale/258)/1.16);
           const opacity=Math.round(fade*18)/18;
           points.push(at(u,u===tip?undefined:n));
@@ -2903,6 +3034,7 @@
     ${select('font','字体')}${slider('weight','字重')}${slider('size','字号')}${slider('spacing','字间距')}${toggle('reveal','逐字浮现')}</fieldset>`);
   motionBox.insertAdjacentHTML('beforeend',`<details><summary>镜头与转场</summary>
     ${select('gesture','线条与转场')}${toggle('adaptive','跟随音乐强弱')}${slider('intensity','双线律动强度')}
+    ${toggle('duet','双线互动')}
     ${slider('camera','运镜幅度')}${slider('dissolve','转场强度')}
     ${slider('frequency','3D 场景间隔')}</details>
     <details data-analysis><summary>音乐分析</summary>
@@ -3034,6 +3166,7 @@
     lyricsBox.querySelector('output').textContent=settings.delay+' ms';
     motionBox.querySelector('[data-analysis]').hidden=!settings.adaptive||settings.gesture!=='rhythm';
     const tracking=settings.follow!=='line';
+    motionBox.querySelector('[data-flow="duet"]').parentElement.style.display=
     motionBox.querySelector('[data-flow="intensity"]').parentElement.style.display=
       settings.lines&&settings.adaptive&&settings.gesture==='rhythm'?'':'none';
     lyricsBox.querySelector('[data-flow="popSpeed"]').parentElement.style.display=tracking?'':'none';
