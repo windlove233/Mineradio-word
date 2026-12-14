@@ -1,5 +1,15 @@
-param([ValidatePattern('^\d+\.\d+\.\d+(-rc\.\d+)?$')][string]$Version='1.2.0-rc.4')
+param([ValidatePattern('^\d+\.\d+\.\d+(-rc\.\d+)?$')][string]$Version='1.2.0')
 $ErrorActionPreference='Stop'
+$banner="echo FlowLyrics $Version for Mineradio"
+if((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'FlowLyrics.cmd')) -notcontains $banner){
+  throw "Installer version does not match $Version"
+}
+foreach($file in 'README.md','RELEASE.md'){
+  $heading=Get-Content -LiteralPath (Join-Path $PSScriptRoot $file) -Encoding UTF8 -TotalCount 1
+  if($heading -notmatch ('^#{1,2} FlowLyrics '+[regex]::Escape($Version)+' ')){
+    throw "$file version does not match $Version"
+  }
+}
 $out=Join-Path $PSScriptRoot 'dist'
 New-Item -Type Directory -Path $out -Force | Out-Null
 $name="FlowLyrics-$Version.zip"
