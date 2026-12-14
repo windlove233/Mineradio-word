@@ -270,7 +270,7 @@
       while(start>0&&i-start<3&&flux[start-1]>x*.1)start--;
       const [low,body,snap]=frames[i].map(v=>clamp(Math.sqrt(v/peak)));
       const impact=clamp(x/scale),level=clamp(energy(i,85)/Math.max(ref,energy(i,500))* .55);
-      out.push({time:start*hop/rate,low,body,snap,impact,strength:clamp(.52*impact+.28*level+.2*low)});
+      out.push({onset:true,time:start*hop/rate,low,body,snap,impact,strength:clamp(.52*impact+.28*level+.2*low)});
     }
     return out.length>=3?out:[];
   }
@@ -321,8 +321,25 @@
     // Compare successive beat periods, not absolute BPM alone. A sudden
     // double-time section and a steady fast verse should feel different.
     const times=pulses.map(p=>p.t);
+    // Local onsets include fills and vocal consonants. A single short gap
+    // accents the nib but must not launch a multi-second acceleration.
+    const local=beats[0]?.onset===true;
+    const periods=local&&times.slice(1).map((t,i)=>t-times[i]);
+    const tempo=local&&periods.map((gap,j)=>{
+      const recent=periods.slice(j,j+4).sort((a,b)=>a-b);
+      const period=recent[recent.length>>1];
+      const past=periods.slice(Math.max(0,j-8),j).sort((a,b)=>a-b);
+      const baseline=past.length>=5?past[(past.length-1)>>1]:period;
+      const rise=recent.length===4?smooth((baseline/period-1.18)/.65):0;
+      return {period,rise};
+    });
     function drive(t){
       const count=danceBeat(times,t),j=clamp(floor(count),0,times.length-2);
+      if(local){
+        const {period,rise}=tempo[j];
+        const active=smooth((t-times[0]+.24)/.24)*smooth((times.at(-1)+.85-t)/.85);
+        return {count,rise:rise*active,pace:active*smooth((.88-period)/.56)};
+      }
       const period=times[j+1]-times[j],i=Math.max(0,j-6);
       const baseline=j>i?(times[j]-times[i])/(j-i):period;
       const rise=smooth((baseline/period-1.03)/.55);
@@ -332,7 +349,7 @@
       const active=smooth((t-times[0]+.24)/.24)*smooth((times.at(-1)+.85-t)/.85);
       return {count,rise:Math.max(rise,gain*.84)*active,pace:active*smooth((.88-period)/.56)};
     }
-    const map={count:beats.length,at,drive};
+    const map={count:beats.length,at,drive,local};
     envelopes.set(beats,map);
     return map;
   }
@@ -1083,7 +1100,7 @@
       const power=.46*beat.bass+.54*beat.hit*smooth(1-beat.age/1.1);
       run.energy+=.055*(power-run.energy);
       const attack=Math.max(drive.rise,smooth((accent-run.energy-.21)/.54));
-      run.surge=Math.max(attack,run.surge*.973);
+      run.surge=rhythm.local?Math.max(drive.rise,run.surge*.935):Math.max(attack,run.surge*.973);
       for(const [j,pen] of pens.entries()){
         const {arc,values,from,to}=pen,prev=values.at(-1);
         const base=mix(arc.distance(run.cursor),arc.distance(run.cursor+1),f);
@@ -1091,10 +1108,15 @@
         const swing=sin(drive.count*Math.PI/5+.6)*(j?-1:1);
         const pulse=j?beat.echo:beat.kick;
         const energy=smooth((run.energy-.23)/.42);
-        const lead=(score.rail?-93:-201)+123*swing+energy*60+drive.pace*25
+        // On sustained lines the camera has less distance to catch up.
+        // Scale the burst to the available travel, never clamp a tip to the frame.
+        const travel=clamp(stride/135);
+        const lead=rhythm.local?(score.rail?-112:-247)+119*swing+energy*37+drive.pace*16
+          +run.surge*(j?420:600)*(.72+.28*swing)*gain*(.22+.78*travel)
+          :(score.rail?-93:-201)+123*swing+energy*60+drive.pace*25
           +run.surge*(j?440:620)*(.72+.28*swing)*gain;
         const cruise=Math.min(265,stride)*(.62+.4*drive.pace);
-        const glide=16+7*drive.pace+5*(1+swing)+17*pulse;
+        const glide=(16+7*drive.pace+5*(1+swing)+17*pulse)*(rhythm.local?.55+.45*travel:1);
         const speed=Math.max(glide,cruise+1.35*(base+lead-prev)+pulse*140*gain);
         pen.speed+=(speed-pen.speed)*(speed>pen.speed?.155:.083);
         let d=prev+pen.speed/hz;
@@ -1545,7 +1567,7 @@
     if(!bytes.byteLength||bytes.byteLength>64*1024*1024)throw Error('Audio size');
     const epoch=cacheEpoch;
     const digest=await crypto.subtle?.digest('SHA-256',bytes).catch(()=>null);
-    const key=digest&&'1:'+Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+    const key=digest&&'2:'+Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
     const cached=key&&await pulseStore('get',key);
     signal.throwIfAborted();
     if(cached)return {beats:cached,cache:'命中缓存'};
