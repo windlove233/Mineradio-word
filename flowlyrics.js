@@ -921,6 +921,67 @@
     cam.echo=mix(values[k][1],values[k+1][1],frame-k);
     return cam;
   }
+  // Only the visible portion of each path changes here. The prediction
+  // clock, world coordinates and history used by camera() remain untouched.
+  function present(score,cam,t,scope,w=496,h=310,offset=0){
+    if(score.modes.gesture!=='rhythm'||!score.modes.lines||scope)return cam;
+    const {cues,rail}=score;
+    const i=Math.max(0,cues.findLastIndex(v=>v.t<=t));
+    const v=cues[i],next=cues[i+1];
+    if(v.solo||v.cover)return cam;
+    const view={...cam};
+    if(rail){
+      // Two strictly increasing reading clocks. The faster pen trades
+      // places with the slower one without retracting an existing stroke.
+      const phase=sin(t*1.63+.4);
+      view.head=Math.min(cam.head,rail.index(rail.distance(t+.14+.49*phase)));
+      view.echo=Math.min(cam.echo,rail.index(rail.distance(t+.08-.48*phase)));
+    }else{
+      const f=clamp((t-v.t)/v.span);
+      const route=mix(f,smooth(f),.26);
+      // The two tips reach each lyric at different fractions of its span.
+      // Shared endpoint keys make the reveal continuous across a cut.
+      const key=(n,grey)=>n-.29+(grey?-.24:.24)*sin(n*2.23+.8);
+      const reveal=grey=>mix(key(i,grey),key(i+1,grey),route);
+      view.head=Math.min(cam.head,reveal(false));
+      view.echo=Math.min(cam.echo,reveal(true));
+      // Keep the reading line near the optical centre through the last
+      // syllable. Cross the gap on a gently rounded, shorter camera move.
+      {
+        const prev=cues[i-1];
+        const start=v.t,end=v.t+v.span;
+        const window=(a,b)=>Math.min(1.56,.65*Math.min(a.span,b.span))*100/Math.max(80,score.modes.switchSpeed);
+        let focus=i;
+        if(prev&&!prev.cover&&t<start+window(prev,v)*.55)
+          focus-=1-smooth((t-start)/window(prev,v)+.45);
+        if(next&&!next.cover&&t>end-window(v,next)*.45)
+          focus+=smooth((t-end)/window(v,next)+.45);
+        const p=point(cues,focus);
+        const easeIn=prev?.cover?smooth((t-start)/Math.min(.7,v.span*.3)):1;
+        const easeOut=next?.cover?smooth((end-t)/Math.min(1.36,v.span*.5)):1;
+        const strength=.68*easeIn*easeOut;
+        view.x=mix(cam.x,p.x,strength);
+        view.y=mix(cam.y,p.y,strength);
+        view.u=mix(cam.u,focus,strength);
+      }
+    }
+    // Restore the unmodified scope entrance before its first frame.
+    const upcoming=cues.find((c,j)=>j>i&&c.cover);
+    const until=upcoming?upcoming.t-t-(upcoming.scope?1.36:0):Infinity;
+    if(until<1.25){
+      const k=smooth(1-until/1.25);
+      for(const name of ['head','echo','x','y','u'])view[name]=mix(view[name],cam[name],k);
+    }
+    // Never erase ink already visible as the scope or record recedes.
+    const previous=cues.findLastIndex((c,j)=>j<i&&c.cover);
+    if(previous>=0){
+      const edge=camera(score,cues[previous+1].t,w,h,offset);
+      view.head=Math.max(view.head,edge.head);
+      view.echo=Math.max(view.echo,edge.echo);
+    }
+    return view;
+  }
+
   function project(cam,p) {
     const k=(cam.lens??420)/(p.z-cam.z);
     return {x:(p.x-cam.x)*k,y:(p.y-cam.y)*k,k};
@@ -1194,7 +1255,7 @@
   }
   const lyricTime=(raw,offset=0,delay=100)=>Math.max(0,raw+offset-delay/1000);
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={wordLife,sceneScope,preferences,sanitize,markers,songKey,schedule,scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={present,wordLife,sceneScope,preferences,sanitize,markers,songKey,schedule,scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   // Run the same scene code in a dedicated worker when WebCodecs is available.
@@ -1351,8 +1412,7 @@
       if(!cache){cache=[new Map(),new Map()];paths.set(cues,cache);}
       for(const grey of [true,false]){
         const tip=grey?cam.echo:cam.head;
-        const reveal=handoff?.bar&&!grey?smooth((handoff.progress-.4)/.45):1;
-        const alpha=flow*reveal*(grey?.6:.8);
+        const alpha=flow*(grey?.6:.8);
         ctx.strokeStyle=grey?'#797c80':'#202125';
         const path=cache[+grey];
         const at=(u,n)=>{
@@ -1771,9 +1831,6 @@
         ctx.drawImage(img,-w/2,-h/2,w,h);
       }
     }
-    // Capture the actual projected last bar, including the wide camera's
-    // continuing dolly. Never infer its orientation from the phrase count.
-    let handoff=null;
     function drawFrame(shot){
       for(const camera of shot.layers){
         const group=camera.group||shot.group;
@@ -1802,11 +1859,6 @@
               const pts=[a,{x:mix(a.x,b.x,q),y:mix(a.y,b.y,q)}];
               const width=[2.1,2.7,1.85,2.36][slot]*p.k*v.plane.unit;
               const strength=opacity*(active?.86:mix(.46,.88,camera.pull));
-              if(handoff&&camera.pull>.98&&camera.weight>.99&&j===group.length-2){
-                handoff.bar={a,b,width,strength};
-                ctx.restore();
-                continue;
-              }
               if(blur<.5)stroke(pts,strength,width);
               else for(const r of [1,2.5,4.25]){
                 const spread=width+r*p.blur;
@@ -2097,29 +2149,6 @@
       ctx.restore();
     }
     let dissolveLayer;
-    function bridgeInk({bar,ink},progress){
-      if(!bar)return;
-      const {a,b,width:weight,strength}=bar;
-      ctx.save();
-      ctx.setTransform(scale,0,0,scale,width/2,height*.485);
-      ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle='#222128';
-      if(!ink){stroke([a,b],strength*(1-progress),weight);ctx.restore();return;}
-      const {cues,cam}=ink;
-      const end=Math.min(cam.head,cam.u+.86);
-      const start=Math.min(cam.u-.84,end-.52);
-      const at=u=>project(cam,trail(cues,u));
-      const p=at(start),q=at(end);
-      const reverse=(q.x-p.x)*(b.x-a.x)+(q.y-p.y)*(b.y-a.y)<0;
-      const points=[];
-      for(let i=0;i<=112;i++){
-        const x=i/112,v=reverse?1-x:x;
-        const target=at(mix(start,end,x));
-        const f=smooth((progress-.16*(1-x))/.84);
-        points.push({x:mix(mix(a.x,b.x,v),target.x,f),y:mix(mix(a.y,b.y,v),target.y,f)});
-      }
-      stroke(points,strength*(1-smooth((progress-.56)/.44)),mix(weight,.84,progress));
-      ctx.restore();
-    }
     function draw(base,t,bins,rawTime,beats=playbackBeats(),rate=window.analyser?.context?.sampleRate||48000) {
       const selected=base.at?.(rawTime,t)||{score:base};
       const mark=selected.mark,age=rawTime-mark?.time;
@@ -2131,8 +2160,6 @@
       const continuous=prior?.score===selected.score&&
         ((prior?.part?.toScope&&selected.part?.fromLines)||(prior?.part?.toLines&&selected.part?.fromScope));
       const overlap=prior&&!continuous&&age<span;
-      handoff=overlap&&prior.frame&&mark.scene==='lines'&&base.modes.gesture==='rhythm'
-        ?{progress:smooth(age/span)}:null;
       if(overlap){
         // Lock the outgoing group, not its clock. Both cameras keep moving.
         paint(prior,prior.frame?t:Math.max(0,t-age-.001),bins,rawTime,beats,rate);
@@ -2145,10 +2172,8 @@
       if(overlap){
         ctx.save();ctx.setTransform(1,0,0,1,0,0);
         const u=clamp(age/span);
-        ctx.globalAlpha=1-(handoff?.ink?smooth(u/.82):prior.frame?u*u*u*(10+u*(6*u-15)):smooth(u));
+        ctx.globalAlpha=1-(prior.frame?u*u*u*(10+u*(6*u-15)):smooth(u));
         ctx.drawImage(dissolveLayer,0,0);ctx.restore();
-        if(handoff)bridgeInk(handoff,smooth(u));
-        handoff=null;
       }
     }
     // One typeset translation per source phrase, independent of word focus.
@@ -2299,8 +2324,8 @@
         }else trace=null;
         return;
       }
-      const cam=scopeCamera(camera(score,t,width/scale,height/scale,t-rawTime),scope,width/scale);
-      if(handoff&&!scope&&!current.cover)handoff.ink={cues:score.cues,cam};
+      const predicted=camera(score,t,width/scale,height/scale,t-rawTime);
+      const cam=scopeCamera(present(score,predicted,t,scope,width/scale,height/scale,t-rawTime),scope,width/scale);
       ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(paper,0,0);
       const {memory,blue}=cam.palette;
       const wash=ctx.createLinearGradient(0,0,0,height);

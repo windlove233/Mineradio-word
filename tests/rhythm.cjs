@@ -46,3 +46,39 @@ for(const follow of ['line','word']){
  assert.ok(view.pull>.98&&(view.group||shot.group).at(-2).plane.ends);
 }
 console.log('PASS rhythm, late echo, seek equivalence, immutable paths, hold anchors and 3D handoff');
+const {present,scopeAt,project}=require('../flowlyrics.js');
+for(const follow of ['line','word']){
+ const s=make({follow});
+ let prev=null,ahead=0,behind=0,swaps=0;
+ for(let f=0;f<3600;f++){
+   const t=f/60,cam=camera(s,t),snapshot={...cam},view=present(s,cam,t);
+   assert.deepEqual(cam,snapshot);
+   assert.ok(view.head<=cam.head&&view.echo<=cam.echo);
+   if(prev){
+     assert.ok(view.head>=prev.head-1e-9&&view.echo>=prev.echo-1e-9,'continuous forward reveal');
+     if((view.head-view.echo)*(prev.head-prev.echo)<0)swaps++;
+   }
+   if(view.head>view.u+.07)ahead++;
+   if(view.head<view.u-.07)behind++;
+   prev=view;
+ }
+ assert.ok(ahead>300&&behind>300&&swaps>5,follow+' must overtake and fall behind');
+}
+const scoped=plan([{t:0,text:'Moon'},{t:19,text:'Back'},{t:22,text:'Stay'}],'','',25,{depth:false,scope:true,record:false},beats);
+let last;
+for(let f=0;f<1500;f++){
+ const t=f/60,cam=camera(scoped,t),scope=scopeAt(scoped,t),view=present(scoped,cam,t,scope);
+ if(scope)assert.equal(view,cam);
+ if(last)assert.ok(view.head>=last.head-1e-9&&view.echo>=last.echo-1e-9);
+ last=view;
+}
+const fixedCam=camera(classic,9);
+assert.equal(present(classic,fixedCam,9),fixedCam);
+let oldError=0,newError=0;
+for(let f=0;f<3600;f++){
+ const t=f/60,c=camera(modern,t),view=present(modern,c,t),cue=modern.cues[Math.floor(t/2)];
+ const error=cam=>{const p=project(cam,cue);return Math.hypot(p.x,p.y)};
+ oldError+=error(c);newError+=error(view);
+}
+assert.ok(newError<oldError*.85);
+console.log('PASS visible pen exchange, original scope, immutable prediction, lyric centering',newError/oldError);

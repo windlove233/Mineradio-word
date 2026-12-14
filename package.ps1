@@ -1,4 +1,4 @@
-param([ValidatePattern('^\d+\.\d+\.\d+(-rc\.\d+)?$')][string]$Version='1.2.0-rc.1')
+param([ValidatePattern('^\d+\.\d+\.\d+(-rc\.\d+)?$')][string]$Version='1.2.0-rc.2')
 $ErrorActionPreference='Stop'
 $out=Join-Path $PSScriptRoot 'dist'
 New-Item -Type Directory -Path $out -Force | Out-Null
