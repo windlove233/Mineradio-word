@@ -123,3 +123,46 @@ for(const follow of ['line','word']){
  }
 }
 console.log('PASS continuous musical clock, acceleration, offscreen travel, return and deterministic replay');
+
+// RC4: intact words, timing and translation across line/3D edits.
+const {beatSource,preferences}=require('../flowlyrics.js');
+const padded=[{t:0,text:'  I watch the moon  ',translation:'我注视月亮',words:[
+ {t:3,d:.9,c0:14,c1:18},{t:0,d:2,c0:2,c1:3}]},
+ {t:4,text:'“Hello,” 月亮 🌙',translation:'你好，月亮'},
+ {t:6,text:'风吹过长街，灯火慢慢亮起'},
+ {t:8,text:'Stay',words:[{c0:0,c1:4,t:9.86,d:.14}]},
+ {t:10,text:'Hold on',translation:'等一等'},
+ {t:12,text:'Do not let go',translation:'别松开'}];
+const raw=structuredClone(padded);
+for(const popSpeed of [50,100,200]){
+ const opts={follow:'word',popSpeed};
+ const ink=plan(padded,'','',14,{...opts,depth:false},beats);
+ const space=plan(padded,'','',14,{...opts,lines:false},beats);
+ const both=schedule(padded,'','',14,opts,[],beats);
+ const stamps=s=>s.cues.map(v=>[v.text,v.t+v.onset,v.phrase.translation]);
+ for(const stage of [space,both,both.ink])assert.deepEqual(stamps(ink),stamps(stage));
+ assert.equal(space.cues[1].t,2);
+ assert.equal(space.cues[3].t,3);
+ assert.deepEqual(space.frames[0].overview.group.map(v=>v.text),padded.slice(-5).map(v=>v.text));
+ const late=space.cues.find(v=>v.text==='Stay');
+ assert.ok(late.main.glyphs[0].fade<.14);
+}
+assert.deepEqual(padded,raw);
+assert.equal(sanitize({intensity:0}).intensity,40);
+assert.equal(sanitize({intensity:999}).intensity,160);
+assert.equal(preferences({global:{}}).global.intensity,100);
+assert.equal(preferences({songs:{s0123456789abcdef:{options:{intensity:145}}}}).songs.s0123456789abcdef.options.intensity,145);
+assert.equal(beatSource({cameraBeats:[],beats}),beats);
+assert.equal(beatSource({cameraBeats:[],beats:[],kicks:beats}),beats);
+assert.equal(beatSource({cameraBeats:change,beats}),change);
+assert.equal(beatSource(null),undefined);
+const nib=(gain,map=change,gesture='rhythm')=>{
+ const s=plan(phrases,'','',36,{depth:false,intensity:gain,gesture},map);
+ return present(s,camera(s,13.6),13.6);
+};
+const light=nib(40),strong=nib(160);
+assert.ok(strong.head>light.head);
+for(const k of ['x','y','z','u','roll'])assert.equal(light[k],strong[k]);
+assert.deepEqual(nib(40,[]),nib(160,[]));
+assert.deepEqual(nib(40,beats,'classic'),nib(160,beats,'classic'));
+console.log('PASS shared word clock, short fades, profile range, music intensity and batch beat selection');

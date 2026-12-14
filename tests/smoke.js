@@ -227,7 +227,10 @@
      control.dispatchEvent(new Event('input',{bubbles:true}));
    };
    check(option('gesture').value==='rhythm','1.2 rhythm default');
+   const strength=option('intensity');
+   check(strength.value==='100'&&strength.parentElement.style.display!=='none','default ink intensity');
    setFlow('gesture','classic');await tick();
+   check(strength.parentElement.style.display==='none','classic hides ink intensity');
    check(option('gesture').value==='classic','classic gesture selectable');
    setFlow('gesture','rhythm');await tick();
    check(option('gesture').value==='rhythm','rhythm gesture restored');
@@ -235,6 +238,10 @@
    window.currentBeatMap={beats:Array.from({length:48},(_,i)=>({time:i*.36,impact:.8,strength:.9,low:.7}))};
    audio.currentTime=1.5;await tick();
    const movingNib=stage.toDataURL();
+   setFlow('intensity','160');await tick();
+   check(strength.parentElement.querySelector('output').textContent==='160%'&&stage.toDataURL()!==movingNib,'ink intensity changes paused shot');
+   setFlow('intensity','100');await tick();
+   check(stage.toDataURL()===movingNib,'restoring 100% restores ink');
    audio.currentTime=3.3;await tick();audio.currentTime=1.5;await tick();
    check(stage.toDataURL()===movingNib,'beat-driven ink returns to same frame');
    window.currentBeatMap=savedMap;await tick();

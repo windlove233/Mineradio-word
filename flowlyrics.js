@@ -63,7 +63,7 @@
   }
   const defaults={lines:true,depth:true,record:true,scope:true,tide:false,orbit:false,translation:true,delay:100,
     theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,switchSpeed:100,follow:'line',popSpeed:100,camera:100,
-    dissolve:100,frequency:24,adaptive:true,gesture:'rhythm',grain:100,light:100,performance:'balanced',gpu:false};
+    dissolve:100,frequency:24,adaptive:true,gesture:'rhythm',intensity:100,grain:100,light:100,performance:'balanced',gpu:false};
   const choices={
     gesture:{rhythm:'律动 · 1.2',classic:'经典 · 1.1'},
     follow:{line:'整句 · 原版',word:'逐词跟随'},
@@ -72,7 +72,7 @@
     performance:{eco:'节能 · 1080p30',balanced:'均衡 · 1080p60',high:'高画质 · 1440p120',ultra:'极致 · 2160p60'}
   };
   const ranges={delay:[-1000,1000,50],switchSpeed:[50,200,5],weight:[300,800,100],size:[70,135,5],spacing:[-5,25,1],
-    popSpeed:[50,200,5],camera:[0,150,5],dissolve:[0,150,5],frequency:[8,40,2],grain:[0,150,5],light:[0,150,5]};
+    popSpeed:[50,200,5],intensity:[40,160,5],camera:[0,150,5],dissolve:[0,150,5],frequency:[8,40,2],grain:[0,150,5],light:[0,150,5]};
   const sceneNames={auto:'自动',lines:'线条歌词',depth:'3D 歌词',tide:'归潮',record:'黑胶唱片',scope:'示波器',orbit:'星仪',plain:'纯白',out:'淡出'};
   const versePrints=['tide'],restPrints=['orbit'];
   function sanitize(input){
@@ -419,17 +419,28 @@
     }
     return units;
   }
-  // Use a separate timeline for the two ink strokes. Keep the source score
-  // (including all camera keys and cue indices) intact for every other scene.
-  function inkPlan(lines,title,artist,duration,modes,beats){
-    const rows=(lines||[]).map(v=>{
+  // Both cameras need the same UTF-16 reference when MR supplies padded text.
+  function timedRows(lines){
+    return (lines||[]).map(v=>{
       if(!v?.words?.length||typeof v.text!=='string')return v;
       const leading=v.text.length-v.text.trimStart().length,text=v.text.trim();
-      const words=v.words.map(w=>({...w,c0:Math.max(0,w.c0-leading),c1:Math.min(text.length,w.c1-leading)}))
+      const words=v.words.filter(w=>Number.isFinite(w?.t)).map(w=>({...w,c0:Math.max(0,w.c0-leading),c1:Math.min(text.length,w.c1-leading)}))
         .filter(w=>w.c1>w.c0&&text.slice(w.c0,w.c1).trim()).sort((a,b)=>a.c0-b.c0||a.t-b.t);
       return {...v,text,words};
     });
-    const source=plan(rows,title,artist,duration,{...modes,depth:false,follow:'line'},beats);
+  }
+  function timeUnit(v,modes){
+    const remaining=Math.max(.001,v.span-v.onset);
+    for(const glyph of v.main.glyphs){
+      glyph.onset=v.onset;
+      if(modes.gesture==='rhythm'){
+        glyph.fade=remaining*.74;
+        if(remaining>.75)glyph.hold=remaining;
+      }
+    }
+  }
+  function inkPlan(lines,title,artist,duration,modes,beats){
+    const source=plan(timedRows(lines),title,artist,duration,{...modes,depth:false,follow:'line'},beats);
     if(source.cues[0].solo)return source;
     const cues=source.cues.flatMap((v,line)=>v.cover?[{...v,line}]:
       inkSteps(v,modes).map(unit=>({...unit,line,style:v.style,weight:v.weight,memory:v.memory})));
@@ -439,10 +450,7 @@
         v.span=Math.max(.001,(cues[i+1]?.t??(v.phrase.t+v.phrase.span))-v.t);
         v.main=layout(v.text,[],v.t,v.span,false,v.style,modes);
         v.sub=layout('',[],v.t,v.span,true,v.style,modes);
-        for(const g of v.main.glyphs){
-          g.onset=v.onset;
-          if(modes.gesture==='rhythm'&&v.span-v.onset>.75)g.hold=v.span-v.onset;
-        }
+        timeUnit(v,modes);
         v.extent=Math.max(1,...v.main.glyphs.map(g=>2*Math.abs(g.x)+g.font*g.w));
         v.height=v.block=v.main.height;
       }
@@ -458,12 +466,14 @@
     if(modes.follow==='char')modes.follow='word';
     if(modes.follow==='word'&&modes.lines&&!modes.depth)
       return inkPlan(lines,title,artist,duration,modes,beats);
+    const sharedWords=modes.follow==='word'&&modes.gesture==='rhythm';
+    if(sharedWords)lines=timedRows(lines);
     const custom={sans:['"Segoe UI","Microsoft YaHei",sans-serif',faces[1]],serif:faces,mono:paperFaces}[modes.font];
     function typeset(v,style){
       v.style=custom||style;v.weight=modes.weight;
       v.main=layout(v.text,v.words,v.t,v.span,false,v.style,modes);
       v.sub=layout(v.translation,[],v.t,v.span,true,v.style,modes);
-      if(v.unit)for(const g of v.main.glyphs)g.onset=v.onset;
+      if(v.unit)timeUnit(v,modes);
     }
     const sorted=(lines||[]).filter(v=>v && !v.fallback && Number.isFinite(v.t) &&
       v.t>=0 && typeof v.text==='string' && v.text.trim()).slice().sort((a,b)=>a.t-b.t);
@@ -505,7 +515,8 @@
       for(const f of original.frames)for(const v of f.group)v.chapter=f.start;
       cues=original.cues.flatMap((v,i)=>{
         if(v.cover)return [{...v}];
-        return followSteps(v,modes).map(unit=>({...unit,line:i}));
+        const units=sharedWords?inkSteps(v,modes):followSteps(v,modes);
+        return units.map(unit=>({...unit,line:i}));
       });
     }
     for(const v of cues){
@@ -989,7 +1000,7 @@
       run={first,end,start,stop,pens,cursor:first,energy:0,surge:0};
       for(let n=first;n<end;n++)performance.runs.set(n,run);
     }
-    const {pens,start,stop,end}=run;
+    const {pens,start,stop,end}=run,gain=score.modes.intensity/100;
     if(t>=stop||stop<=start){Object.assign(view,camera(score,t,w,h,shift));return;}
     const hz=40,frame=Math.max(0,t-start)*hz,k=floor(frame);
     // Integrate on audio time, never animation frames. The lead survives
@@ -1012,10 +1023,10 @@
         const pulse=j?beat.echo:beat.kick;
         const energy=smooth((run.energy-.23)/.42);
         const lead=(score.rail?-93:-201)+123*swing+energy*60+drive.pace*25
-          +run.surge*(j?440:620)*(.72+.28*swing);
+          +run.surge*(j?440:620)*(.72+.28*swing)*gain;
         const cruise=Math.min(265,stride)*(.62+.4*drive.pace);
         const glide=16+7*drive.pace+5*(1+swing)+17*pulse;
-        const speed=Math.max(glide,cruise+1.35*(base+lead-prev)+pulse*140);
+        const speed=Math.max(glide,cruise+1.35*(base+lead-prev)+pulse*140*gain);
         pen.speed+=(speed-pen.speed)*(speed>pen.speed?.155:.083);
         let d=prev+pen.speed/hz;
         if(Number.isFinite(to)){
@@ -1370,7 +1381,7 @@
   }
   const lyricTime=(raw,offset=0,delay=100)=>Math.max(0,raw+offset-delay/1000);
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={present,wordLife,sceneScope,preferences,sanitize,markers,songKey,schedule,scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={beatSource,present,wordLife,sceneScope,preferences,sanitize,markers,songKey,schedule,scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   // Run the same scene code in a dedicated worker when WebCodecs is available.
@@ -1404,9 +1415,11 @@
   const {resize,draw,textures,home}=preview;
   const timingOffset=()=>window.getActiveLyricTimingOffsetSeconds?.()??
     ((window.getAdjustedLyricPlaybackTime?.(60)??60)-60);
-  function playbackBeats(){
-    const map=window.djMode?.active&&window.currentDjBeatMap||window.currentBeatMap;
+  function beatSource(map){
     return map?.cameraBeats?.length?map.cameraBeats:map?.beats?.length?map.beats:map?.kicks;
+  }
+  function playbackBeats(){
+    return beatSource(window.djMode?.active&&window.currentDjBeatMap||window.currentBeatMap);
   }
 
   // The scene stays on Canvas. Only the final color, bloom and grain pass
@@ -1580,7 +1593,7 @@
           const brush=ctx.createLinearGradient(a.x,a.y,b.x,b.y);
           brush.addColorStop(0,color+'00');brush.addColorStop(.56,color);brush.addColorStop(1,color+'00');
           ctx.strokeStyle=brush;
-          stroke(wave,alpha*Math.sqrt(beat.hit)*sin(Math.PI*phase),grey?1.85:2.56);
+          stroke(wave,alpha*Math.sqrt(beat.hit)*sin(Math.PI*phase),(grey?1.85:2.56)*Math.sqrt(score.modes.intensity/100));
         }
       }
       ctx.strokeStyle=ink;
@@ -1894,7 +1907,7 @@
           const a=soft?smooth(d/Math.max(.001,Math.min(.31*100/look.popSpeed,glyph.fade??v.span*.74))):
             v.memory?smooth((d*speed+.035)/.105):smooth((d*speed+.18)/Math.min(.42,v.span*.36));
           if(!a)continue;
-          const breathe=!soft&&glyph.hold>.46?smooth(d/glyph.hold):0;
+          const breathe=(!soft||v.unit)&&glyph.hold>.46?smooth(d/glyph.hold):0;
           paint.globalAlpha=alpha*a*(sub?.88:1);
           const face=v.weight+' '+glyph.font+'px '+v.style[+sub];
           if(font!==face)paint.font=font=face;
@@ -2689,7 +2702,8 @@
   lyricsBox.insertAdjacentHTML('beforeend',`<fieldset><legend>文字排版</legend>
     ${select('font','字体')}${slider('weight','字重')}${slider('size','字号')}${slider('spacing','字间距')}${toggle('reveal','逐字浮现')}</fieldset>`);
   motionBox.insertAdjacentHTML('beforeend',`<details><summary>镜头与转场</summary>
-    ${select('gesture','线条与转场')}${toggle('adaptive','跟随音乐强弱')}${slider('camera','运镜幅度')}${slider('dissolve','转场强度')}
+    ${select('gesture','线条与转场')}${toggle('adaptive','跟随音乐强弱')}${slider('intensity','双线律动强度')}
+    ${slider('camera','运镜幅度')}${slider('dissolve','转场强度')}
     ${slider('frequency','3D 场景间隔')}</details>
     <details><summary>单曲演出</summary>
     <label><input type="checkbox" id="flow-remember">为这首歌单独保存视觉设置</label>
@@ -2808,6 +2822,8 @@
     }
     lyricsBox.querySelector('output').textContent=settings.delay+' ms';
     const tracking=settings.follow!=='line';
+    motionBox.querySelector('[data-flow="intensity"]').parentElement.style.display=
+      settings.lines&&settings.adaptive&&settings.gesture==='rhythm'?'':'none';
     lyricsBox.querySelector('[data-flow="popSpeed"]').parentElement.style.display=tracking?'':'none';
     lyricsBox.querySelector('[data-flow="reveal"]').parentElement.style.display=tracking?'none':'';
     lyricsBox.querySelector('[data-follow-help]').textContent=tracking?
@@ -2928,7 +2944,7 @@
           const offset=item===song?currentOffset:window.getLyricTimingOffsetForSong?.(item)||0;
           const cacheKey=item.localKey?window.localBeatDiskKey?.(item.localKey,'mr'):window.beatMapSongKey?.(item);
           const map=item===song?null:await window.readBeatDiskCache?.(cacheKey);
-          const pulses=item===song?currentBeats:map?.cameraBeats||map?.beats;
+          const pulses=item===song?currentBeats:beatSource(map);
           if(options.record)art=await coverBitmap(item);
           signal.throwIfAborted();
           const result=await encodeSong(input,{title,artist:item.artist,lines,offset,options:{...options,art},
