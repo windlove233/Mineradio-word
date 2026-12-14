@@ -226,6 +226,11 @@
      const control=option(key);control.value=value;
      control.dispatchEvent(new Event('input',{bubbles:true}));
    };
+   check(option('gesture').value==='rhythm','1.2 rhythm default');
+   setFlow('gesture','classic');await tick();
+   check(option('gesture').value==='classic','classic gesture selectable');
+   setFlow('gesture','rhythm');await tick();
+   check(option('gesture').value==='rhythm','rhythm gesture restored');
    const beforeStyle=stage.toDataURL();
    setFlow('switchSpeed','150');await tick();
    check(stage.toDataURL()!==beforeStyle&&option('switchSpeed').parentElement.querySelector('output').textContent==='150%','switch speed in paused preview');

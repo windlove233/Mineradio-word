@@ -1,8 +1,19 @@
-# FlowLyrics 1.1.1 · Mineradio 悬浮歌词
+# FlowLyrics 1.2.0-rc.1 · Mineradio 悬浮歌词
 
 FlowLyrics 是为 Windows 版 [Mineradio](https://github.com/XxHuberrr/Mineradio-paused) 2.2.0 制作的非官方悬浮歌词扩展。播放歌曲时自动编排画面，切换歌曲后重新生成。当前版本面向主播放窗口。
 
-[下载 FlowLyrics 1.1.1 安装包](https://github.com/windlove233/Mineradio-word/releases/download/v1.1.1/FlowLyrics-1.1.1.zip) · [查看更新说明](https://github.com/windlove233/Mineradio-word/releases/tag/v1.1.1)
+[回退到稳定版 1.1.1](https://github.com/windlove233/Mineradio-word/releases/download/v1.1.1/FlowLyrics-1.1.1.zip) · [查看更新说明](https://github.com/windlove233/Mineradio-word/releases/tag/v1.1.1)
+
+## 律动审核版
+
+退出 MR，解压本地审核包，双击 FlowLyrics.cmd 后按 1 安装或更新。重启播放器，按 P 打开「常用 → 视觉预设 → 悬浮歌词」。建议先在「系统」导出自己的配置。回退可用上方稳定版安装包重新安装。
+
+在「动效 → 镜头与转场 → 线条与转场」选择「律动 · 1.2」或「经典 · 1.1」。新版默认律动，可在单曲设置中单独保存。若页面沿用了旧脚本，请完全退出并重新启动 MR。
+
+- 开启「跟随音乐强弱」后，律动模式复用 MR 拍点和频段数据。重音推动黑线，灰线稍后回应，墨色沿固定笔迹传递。整句镜头对邻近时刻取平滑位置，不跟着每一拍抖动。分析结果在本次播放的内存中复用，不另外上传歌曲。
+- 在完成全景的 3D 段落之后接双线时，最后一根粗线过渡到主线。直接进入其他场景时保留溶解。转场强度设为零会跳过这段衔接。
+- 双线逐词遇到部分缺失的词时间时，优先为有时间标记的拖音预留空间。无可靠拍点时不叠加新节拍效果。仅有基础拍点时使用估计强度，不能精确分离鼓、人声或乐器。
+- 对比建议：整句用《I Love You So》，打开 3D 与线条、关闭唱片并开启示波器，用《Duvet》试听间奏。片段位置取决于歌词版本、节拍数据、3D 间隔及单曲时间点。
 
 ## 使用
 
@@ -125,6 +136,7 @@ NVENC 模式通过本机 FFmpeg 使用 NVIDIA 的第一个编码设备，显卡�
 ```powershell
 node tests/engine.cjs
 node tests/profiles.cjs
+node tests/rhythm.cjs
 electron tests/native.cjs 'C:\path\to\ffmpeg.exe'
 .\tests\installer.ps1 -PublicDir 'D:\Mineradio\resources\app\public' -FFmpegPath 'C:\path\to\ffmpeg.exe'
 .\package.ps1
