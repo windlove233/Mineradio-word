@@ -63,7 +63,7 @@
   }
   const defaults={lines:true,depth:true,record:true,scope:true,tide:false,orbit:false,cut:false,translation:true,delay:100,
     theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,switchSpeed:100,follow:'line',popSpeed:100,camera:100,
-    dissolve:100,frequency:24,adaptive:true,duet:false,analysis:'auto',gesture:'rhythm',intensity:100,grain:100,light:100,performance:'balanced',gpu:false};
+    dissolve:100,frequency:24,adaptive:true,duet:false,hearts:true,analysis:'auto',gesture:'rhythm',intensity:100,grain:100,light:100,performance:'balanced',gpu:false};
   const choices={
     analysis:{auto:'自动 · MR 优先',local:'本地文件优先',mr:'仅 MR'},
     gesture:{rhythm:'律动 · 1.2',classic:'经典 · 1.1'},
@@ -272,6 +272,12 @@
       }
       return {score,mark};
     };
+    // A hidden loop must not consume the next visible verse's cooldown.
+    const ink=base.ink||base;
+    if(heartTracks.has(ink.cues))heartTracks.set(ink.cues,time=>{
+      const part=base.at(time);
+      return !part.plate&&!part.frame&&(!part.mark||['lines','auto'].includes(part.mark.scene));
+    });
     return base;
   }
   // Local onset analysis. Keep the renderer clock independent of playback
@@ -420,6 +426,7 @@
       v.colour={bass:Math.sqrt((edge.bass+mid.bass)*.5),air:Math.sqrt((edge.air+mid.air)*.5)};
     }
     if(map&&modes.duet)duets.set(cues,composeDuet(cues,beats,map));
+    if(modes.lines&&modes.hearts)heartTracks.set(cues,()=>true);
     return map;
   }
   // Keep the interaction separate from the camera's prediction path.
@@ -1076,16 +1083,17 @@
   }
   // A small loop belongs to the stroke itself. Reserve space once, after
   // typesetting. Only the solid pen spends extra arc length drawing it.
-  const hearts=new WeakMap();
+  const hearts=new WeakMap(),heartTracks=new WeakMap();
   function heartSpans(cues){
-    if(!duets.has(cues))return null;
+    const onScreen=heartTracks.get(cues);
+    if(!onScreen)return null;
     if(hearts.has(cues))return hearts.get(cues);
     const spans=new Map();
     let previous=-Infinity;
     for(let i=0;i<cues.length-1&&spans.size<3;i++){
       const a=cues[i],b=cues[i+1];
       if(a.cover||b.cover||a.t-previous<32||a.span<(a.rail?.65:1.6))continue;
-      if(!/\blove\b|[爱愛]/iu.test(a.text+' '+(a.translation||'')))continue;
+      if(!/\blove\b|[爱愛]/iu.test(a.text+' '+(a.translation||''))||!onScreen(a.t+a.span*.5))continue;
       const size=a.rail?12:18;
       for(const f of [.51,.43,.59,.34,.66]){
         const center=i+f,p=duetTrail(cues,center);
@@ -3185,6 +3193,7 @@
   motionBox.insertAdjacentHTML('beforeend',`<details><summary>镜头与转场</summary>
     ${select('gesture','线条与转场')}${toggle('adaptive','跟随音乐强弱')}${slider('intensity','双线律动强度')}
     ${toggle('duet','双线互动')}
+    ${toggle('hearts','爱心彩蛋')}
     ${slider('camera','运镜幅度')}${slider('dissolve','转场强度')}
     ${slider('frequency','3D 场景间隔')}</details>
     <details data-analysis><summary>音乐分析</summary>
@@ -3316,6 +3325,7 @@
     lyricsBox.querySelector('output').textContent=settings.delay+' ms';
     motionBox.querySelector('[data-analysis]').hidden=!settings.adaptive||settings.gesture!=='rhythm';
     const tracking=settings.follow!=='line';
+    motionBox.querySelector('[data-flow="hearts"]').parentElement.style.display=settings.lines?'':'none';
     motionBox.querySelector('[data-flow="duet"]').parentElement.style.display=
     motionBox.querySelector('[data-flow="intensity"]').parentElement.style.display=
       settings.lines&&settings.adaptive&&settings.gesture==='rhythm'?'':'none';

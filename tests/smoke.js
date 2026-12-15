@@ -229,10 +229,12 @@
    check(option('gesture').value==='rhythm','1.2 rhythm default');
    const strength=option('intensity');
    check(!option('duet').checked,'duet opt-in');
+   check(option('hearts').checked,'heart loops enabled independently by default');
    check(strength.value==='100'&&strength.parentElement.style.display!=='none','default ink intensity');
    setFlow('gesture','classic');await tick();
    check(strength.parentElement.style.display==='none','classic hides ink intensity');
    check(option('duet').parentElement.style.display==='none','classic hides duet');
+   check(option('hearts').parentElement.style.display!=='none','heart loops available without duet');
    check(option('gesture').value==='classic','classic gesture selectable');
    setFlow('gesture','rhythm');await tick();
    check(option('gesture').value==='rhythm','rhythm gesture restored');
