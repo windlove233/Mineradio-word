@@ -63,7 +63,7 @@
   }
   const defaults={lines:true,depth:true,record:true,scope:true,tide:false,orbit:false,cut:false,translation:true,delay:100,
     theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,switchSpeed:100,follow:'line',popSpeed:100,camera:100,
-    dissolve:100,frequency:24,adaptive:true,duet:false,hearts:true,analysis:'auto',gesture:'rhythm',intensity:100,grain:100,light:100,performance:'balanced',gpu:false};
+    dissolve:100,frequency:24,adaptive:true,duet:false,hearts:true,chase:false,analysis:'auto',gesture:'rhythm',intensity:100,grain:100,light:100,performance:'balanced',gpu:false};
   const choices={
     analysis:{auto:'自动 · MR 优先',local:'本地文件优先',mr:'仅 MR'},
     gesture:{rhythm:'律动 · 1.2',classic:'经典 · 1.1'},
@@ -1323,6 +1323,77 @@
     }
     for(const {name,arc,values} of pens)view[name]=arc.index(mix(values[k],values[k+1],frame-k));
   }
+  // Sample a separate camera path in audio time. Keys are fixed per score,
+  // so a seek, a dropped preview frame and a 120 fps export agree.
+  const chaseTracks=new WeakMap();
+  function chaseFraming(score,view,i,t,offset){
+    const {modes,cues,rail,rhythm}=score;
+    if(!modes.chase||!modes.camera)return view;
+    const shift=Math.round(offset*1000)/1000;
+    let track=chaseTracks.get(score);
+    if(!track||track.shift!==shift){
+      let begin=0,finish=Infinity;
+      const keys=cues.map((v,j)=>{
+        const prev=cues[j-1];
+        if(!prev||prev.cover)begin=v.t;
+        const time=v.t+(v.onset||0),beat=rhythm?.at(time-shift);
+        const power=beat?clamp(.48*beat.bass+.32*beat.kick+.2*beat.hit):.45;
+        const pickup=rhythm?rhythm.at(time-shift-.23).kick-rhythm.at(time-shift+.16).kick:0;
+        const duration=Math.min(prev?.span??v.span,v.span);
+        const radius=Math.min(duration*.34,(rail ? .24 : 1.03)*(1.18-.42*power)*100/modes.switchSpeed);
+        // Reserve reading time for wide bilingual lines at either end.
+        const room=rail?1:1-.57*smooth((Math.max(v.extent||0,prev?.extent||0)-100)/138);
+        const lead=room*clamp(.36*sin(time*.91+.8)+.74*(power-.5)+.38*pickup,-.39,.44)*radius;
+        return {begin,time,radius,lead,power};
+      });
+      for(let j=cues.length-1;j>=0;j--){
+        if(cues[j].cover)finish=cues[j].t-(cues[j].scope?scopeLead:0);
+        keys[j].finish=finish;
+      }
+      track={keys,shift};chaseTracks.set(score,track);
+    }
+    const {keys}=track,key=keys[i],v=cues[i];
+    const gain=modes.camera/100;
+    const gate=smooth((t-key.begin)/.78)*smooth((key.finish-t)/1.15);
+    if(!gate)return view;
+    const ease=x=>{x=clamp(x);return x*x*x*(10+x*(6*x-15))};
+    // Smoothly trade the lead at phrase boundaries. Short words share
+    // the rail's integrated velocity instead of stopping at every anchor.
+    const f=ease((t-v.t)/v.span);
+    const next=keys[i+1]||key;
+    const power=mix(key.power,next.power,f);
+    const drift=mix(key.lead,next.lead,f);
+    const lag=rail ? .036+.031*(1-power) : .085+.085*(1-power);
+    function read(clock,focus){
+      if(rail)return rail.index(rail.distance(clock+drift-(focus?lag:0)));
+      const cross=j=>{
+        const k=keys[j];
+        if(!k||!j||cues[j].cover||cues[j-1].cover)return 0;
+        const r=Math.max(.001,k.radius);
+        const delay=focus?Math.min(r*.32,lag):0;
+        return ease(.5+(clock-k.time+k.lead-delay)/(2*r));
+      };
+      const arrival=i&&!cues[i-1].cover?cross(i)-1:0;
+      return i+arrival+cross(i+1);
+    }
+    const u=read(t,false),p=point(cues,u);
+    const focus=read(t,true);
+    // Keep a little lateral travel even while a long vowel is held.
+    // A single phase continues through the entire verse.
+    const phase=t*.83+.37*sin(t*.47);
+    const reach=rail?5:10;
+    const blend=gate*Math.min(1,gain);
+    view.x=mix(view.x,p.x+reach*gain*sin(phase),blend);
+    view.y=mix(view.y,p.y+4*gain*sin(phase*.83+.3),blend);
+    const hold=clamp((v.span-(rail ? .6 : 1.5))/(rail?1.5:2.6));
+    const progress=clamp((t-v.t)/v.span);
+    const push=hold*ease(progress/.78)*(1-ease((progress-.68)/.32));
+    const distance=(rail?465:454)-gain*(11*sin(phase*.74)+(rail?12:27)*push);
+    view.z=mix(view.z,p.z-distance,blend);
+    view.u=mix(view.u,u,blend);
+    view.focusU=mix(view.u,focus,blend);
+    return view;
+  }
   // Only the visible portion of each path changes here. The prediction
   // clock, world coordinates and history used by camera() remain untouched.
   function present(score,cam,t,scope,w=496,h=310,offset=0){
@@ -1356,7 +1427,7 @@
     }
     if(score.rhythm){
       performInk(score,view,i,t,w,h,offset);
-      return view;
+      return chaseFraming(score,view,i,t,offset);
     }
     // Without beat analysis retain RC2 timing.
     if(rail){
@@ -1389,12 +1460,12 @@
       view.head=Math.max(view.head,edge.head);
       view.echo=Math.max(view.echo,edge.echo);
     }
-    return view;
+    return chaseFraming(score,view,i,t,offset);
   }
 
   function project(cam,p) {
     const k=(cam.lens??420)/(p.z-cam.z);
-    return {x:(p.x-cam.x)*k,y:(p.y-cam.y)*k,k};
+    return {x:(p.x-cam.x)*k+(cam.shiftX||0),y:(p.y-cam.y)*k,k};
   }
   function rearLimit(cues,cam,w,h){
     // A reversed shot can leave by either side or above the frame.
@@ -1635,13 +1706,26 @@
       const elapsed=t-next+settle+.32;
       const glide=slot===4&&locked&&elapsed>0
         ?(elapsed<.32?elapsed*elapsed/.64:elapsed-.16)*v.motion:0;
-      const distance=lens*plane.unit/zoom+16*glide;
+      let distance=lens*plane.unit/zoom+16*glide;
       // A shared lateral arc carries motion through the zoom reversals.
       const arc=(t-start)*.57;
       let x=slot===4?8*(1-pull):plane.x*.9+v.motion*(9*sin(arc)+dir*(q-.5)*6);
       let y=slot===4?13*(1-pull):plane.y*.92+v.motion*(5*cos(arc)+(q-.5)*4);
-      const z=plane.z-distance;
-      layers.push({j,slot,x,y,z,lens,distance,zoom:lens*plane.unit/distance,pull,clock,weight});
+      const layer={j,slot,lens,pull,clock,weight};
+      if(score.modes.chase&&score.modes.gesture==='rhythm'&&slot!==4&&v.motion){
+        // Off-axis horizontal arc: shift the lens to keep the reading
+        // plane framed. Nearer planes get more parallax. No camera roll.
+        const pace=clamp(duration/1.4),motion=Math.min(v.motion,1.35)*(.42+.58*pace);
+        const angle=.14*motion*sin((t-start)*.94);
+        const radius=distance*Math.exp(-dir*motion*(q-.5)*.14);
+        distance=radius*cos(angle);
+        const sweep=radius*sin(angle);
+        x+=sweep+dir*motion*(q-.5)*8;
+        layer.shiftX=lens*sweep/distance;
+        const settleFocus=1-smooth((t-beat+.09)/Math.min(.48,Math.max(.14,duration*.38)));
+        layer.focusDistance=distance*(1+motion*.15*settleFocus);
+      }
+      layers.push({...layer,x,y,z:plane.z-distance,distance,zoom:lens*plane.unit/distance});
       focus=Math.max(focus,4*weight*(1-weight));
     }
     if(resolve>0){
@@ -1659,7 +1743,7 @@
     const p=project(cam,plane);
     // Circle of confusion is proportional to the difference in inverse depth.
     // Stop down for the final wide view so the whole arrangement is sharp.
-    const coc=cam.lens*Math.abs(1/depth-1/cam.distance)*(1-cam.pull);
+    const coc=cam.lens*Math.abs(1/depth-1/(cam.focusDistance??cam.distance))*(1-cam.pull);
     return {...p,depth,size:p.k*plane.size,blur:Math.min(5,coc*3.8),
       visibility:smooth((depth-20)/55)};
   }
@@ -2235,7 +2319,8 @@
       const p=project(cam,v), age=t-v.t, offset=Math.abs(i-cam.u);
       const past=cam.u-i;
       const echo=v.memory&&past>0?cam.album*(1-smooth((past-2.25)/1.12)):0;
-      const defocus=smooth((offset-.09)/.65)*(1-echo);
+      const focalOffset=Math.abs(i-(cam.focusU??cam.u));
+      const defocus=smooth((focalOffset-.09)/.65)*(1-echo);
       const flash=smooth((cam.u%12-5.64)/.66)*(1-smooth((cam.u%12-6.3)/.54));
       const normal=(1-.81*defocus)*(1-smooth((offset-.64)/.29));
       const held=echo*clamp(1-.34*past+.43*flash*smooth(past-1));
@@ -2245,7 +2330,8 @@
         const fade=(1-.7*focus)*(v.rail?wordLife(v,t):1-smooth((past-1.65)/1.15));
         ctx.save();ctx.translate(p.x,p.y);ctx.scale(p.k,p.k);
         ctx.fillStyle=ink;
-        lettering(v,age,flow*fade,focus,0);
+        const rack=cam.focusU==null?0:.46*smooth((focalOffset-.58)/1.12);
+        lettering(v,age,flow*fade,Math.max(focus,rack),0);
         ctx.restore();return;
       }
       const speed=v.cover?1:look.switchSpeed/100;
@@ -3194,6 +3280,7 @@
     ${select('gesture','线条与转场')}${toggle('adaptive','跟随音乐强弱')}${slider('intensity','双线律动强度')}
     ${toggle('duet','双线互动')}
     ${toggle('hearts','爱心彩蛋')}
+    ${toggle('chase','追光 · 独立运镜')}
     ${slider('camera','运镜幅度')}${slider('dissolve','转场强度')}
     ${slider('frequency','3D 场景间隔')}</details>
     <details data-analysis><summary>音乐分析</summary>
@@ -3325,6 +3412,8 @@
     lyricsBox.querySelector('output').textContent=settings.delay+' ms';
     motionBox.querySelector('[data-analysis]').hidden=!settings.adaptive||settings.gesture!=='rhythm';
     const tracking=settings.follow!=='line';
+    motionBox.querySelector('[data-flow="chase"]').parentElement.style.display=
+      settings.gesture==='rhythm'&&(settings.lines||settings.depth)?'':'none';
     motionBox.querySelector('[data-flow="hearts"]').parentElement.style.display=settings.lines?'':'none';
     motionBox.querySelector('[data-flow="duet"]').parentElement.style.display=
     motionBox.querySelector('[data-flow="intensity"]').parentElement.style.display=

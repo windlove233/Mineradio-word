@@ -228,11 +228,13 @@
    };
    check(option('gesture').value==='rhythm','1.2 rhythm default');
    const strength=option('intensity');
+   check(!option('chase').checked,'chase opt-in');
    check(!option('duet').checked,'duet opt-in');
    check(option('hearts').checked,'heart loops enabled independently by default');
    check(strength.value==='100'&&strength.parentElement.style.display!=='none','default ink intensity');
    setFlow('gesture','classic');await tick();
    check(strength.parentElement.style.display==='none','classic hides ink intensity');
+   check(option('chase').parentElement.style.display==='none','classic hides chase');
    check(option('duet').parentElement.style.display==='none','classic hides duet');
    check(option('hearts').parentElement.style.display!=='none','heart loops available without duet');
    check(option('gesture').value==='classic','classic gesture selectable');
@@ -263,6 +265,10 @@
    window.currentBeatMap={beats:Array.from({length:48},(_,i)=>({time:i*.36,impact:.8,strength:.9,low:.7}))};
    audio.currentTime=1.5;await tick();
    const movingNib=stage.toDataURL();
+   option('chase').click();await tick();
+   check(stage.toDataURL()!==movingNib,'chase reframes paused ink');
+   option('chase').click();await tick();
+   check(stage.toDataURL()===movingNib,'restore original camera');
    option('duet').click();await tick();
    check(stage.toDataURL()!==movingNib,'duet changes paused ink');
    option('duet').click();await tick();
@@ -297,6 +303,7 @@
    check(stage.toDataURL()===beforeStyle,'restore original sentence');
    el('flow-remember').click();setFlow('theme','midnight');setFlow('size','120');await tick();
    option('duet').click();await tick();
+   option('chase').click();await tick();
    check(stage.toDataURL()!==beforeStyle&&stage.getContext('2d').getImageData(10,10,1,1).data[0]<90,'song theme');
    option('gpu').click();await tick();
    check(!stage.hidden&&stage.getContext('2d').getImageData(10,10,1,1).data[0]<90,'GPU or fallback orientation and color');
@@ -306,9 +313,11 @@
    window.currentIdx=originalIndex?0:1;await tick();
    check(option('theme').value==='origin'&&!el('flow-remember').checked,'isolated song settings');
    check(!option('duet').checked,'duet isolated');
+   check(!option('chase').checked,'chase isolated');
    window.currentIdx=originalIndex;await tick();
    check(option('theme').value==='midnight'&&el('flow-remember').checked,'song preferences restored');
    check(option('duet').checked,'duet song preference restored');
+   check(option('chase').checked,'chase song preference restored');
    el('flow-remember').click();
    const timeline=el('flowlyrics-motion');
    const framesSeen=new Set();
@@ -485,6 +494,7 @@
    const songNow=playQueue[currentIdx],originalUrl=songNow.localUrl;
    songNow.localUrl=URL.createObjectURL(new Blob([short],{type:'audio/wav'}));
    if(!option('duet').checked)option('duet').click();
+   if(!option('chase').checked)option('chase').click();
    setFlow('analysis','local');await audioStatus('5 个重音');
    const capture=new Promise(resolve=>document.addEventListener('click',function intercept(e){
      if(!e.target.download)return;

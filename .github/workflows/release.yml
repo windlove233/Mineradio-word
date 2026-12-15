@@ -25,6 +25,9 @@ jobs:
           node tests/audio.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/duet.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/camera.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify package
         shell: pwsh
         run: ./package.ps1 -Version ($env:GITHUB_REF_NAME.Substring(1))
