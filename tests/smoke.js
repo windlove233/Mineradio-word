@@ -334,6 +334,19 @@
      audio.currentTime=1.5;await tick();
      check(!framesSeen.has(still)&&stage.toDataURL()===still,key+' deterministic on seek');
      framesSeen.add(still);
+     if(key==='cut'){
+       timeline.querySelector('.flow-time input').value='0:02';
+       timeline.querySelector('.flow-time select').value='lines';
+       timeline.querySelectorAll('.flow-time button')[1].click();
+       audio.currentTime=2.43;await tick();
+       const reentry=stage.toDataURL();
+       audio.currentTime=3.15;await tick();
+       check(stage.toDataURL()!==reentry,'line entrance resolves after color cut');
+       audio.currentTime=2.43;await tick();
+       check(stage.toDataURL()===reentry,'replay cut to lines at identical ink position');
+       timeline.querySelector('li:last-child button:last-child').click();
+       audio.currentTime=1.5;await tick();
+     }
      timeline.querySelector('li button:last-child').click();
      if(key==='cut')window.currentBeatMap=savedMap;
      option(key).click();await tick();

@@ -413,7 +413,16 @@
       const active=smooth((t-times[0]+.24)/.24)*smooth((times.at(-1)+.85-t)/.85);
       return {count,rise:Math.max(rise,gain*.84)*active,pace:active*smooth((.88-period)/.56)};
     }
-    const map={count:beats.length,at,drive,local};
+    // Keep the strongest note in a tight cluster. The complete beat map
+    // still drives playback, pen speed, the camera and the colour clock.
+    const accents=[];
+    for(const p of pulses){
+      const last=accents.at(-1);
+      if(last&&p.t-last.t<.27){
+        if(p.hit>last.hit)accents[accents.length-1]=p;
+      }else accents.push(p);
+    }
+    const map={count:beats.length,at,drive,local,accents};
     envelopes.set(beats,map);
     return map;
   }
@@ -1246,6 +1255,14 @@
   }
   const scopeLead=1.36;
   const performances=new WeakMap();
+  // Interpolate travelled distance with shared, monotone tangents. At 120 Hz
+  // the nib now changes speed continuously between the 40 Hz music samples.
+  function inkDistance(values,k,f){
+    const a=values[k],b=values[k+1],d=b-a;
+    const tangent=x=>x*d>0?2*x*d/(x+d):0;
+    const left=k?tangent(a-values[k-1]):d,right=tangent(values[k+2]-b);
+    return mix(a,b,smooth(f))+f*(1-f)*((1-f)*left-f*right);
+  }
   function performInk(score,view,i,t,w,h,offset){
     const {cues,rhythm}=score,shift=Math.round(offset*1000)/1000;
     let performance=performances.get(score);
@@ -1279,7 +1296,7 @@
     const hz=40,frame=Math.max(0,t-start)*hz,k=floor(frame);
     // Integrate on audio time, never animation frames. The lead survives
     // line breaks. Slow passages still move, even after the pen leaves view.
-    while(pens[0].values.length<=k+1){
+    while(pens[0].values.length<=k+2){
       const time=start+pens[0].values.length/hz;
       while(run.cursor+1<end&&time>=cues[run.cursor+1].t)run.cursor++;
       const v=cues[run.cursor],f=clamp((time-v.t)/v.span);
@@ -1321,7 +1338,101 @@
         values.push(d);
       }
     }
-    for(const {name,arc,values} of pens)view[name]=arc.index(mix(values[k],values[k+1],frame-k));
+    for(const {name,arc,values} of pens)view[name]=arc.index(inkDistance(values,k,frame-k));
+  }
+  // A scene change can hide the pens for several bars. Re-enter from
+  // behind the reading plane, on the SAME two paths, even after a seek.
+  const handoffArcs=new WeakMap();
+  // Pressure is a travelling envelope over fixed arc length. No part
+  // of the path is recomputed from a live analyser or the current crop.
+  function inkWaves(score,t,raw,grey){
+    const {rhythm,cues}=score;
+    const v=cues.findLast(c=>c.t<=t);
+    if(!rhythm||!v||v.cover)return [];
+    const events=rhythm.accents,clock=raw-(grey?.115:0),gain=Math.sqrt(score.modes.intensity/100);
+    let lo=0,hi=events.length;
+    while(lo<hi){
+      const m=(lo+hi)>>>1;
+      if(events[m].t<=clock)lo=m+1;else hi=m;
+    }
+    const waves=[];
+    for(let i=lo-1;i>=0&&clock-events[i].t<.84;i--){
+      const note=events[i],attack=.64*note.hit+.36*(grey?note.air:note.bass);
+      const pace=rhythm.drive(note.t).pace;
+      const q=(clock-note.t)/(.82-.26*pace);
+      if(q>=1||attack<=.05)continue;
+      const anchor=score.position(note.t+Math.round((t-raw)*1000)/1000);
+      const power=smooth((attack-.25)/.62);
+      waves.push({anchor,travel:-192+(292+85*power)*(q+.23*q*(1-q)),
+        reach:38+52*power,weight:gain*(.65+2.45*power)*(grey?.72:1),
+        alpha:(.23+.77*attack)*sin(Math.PI*q)**1.4,
+        split:score.modes.duet?smooth((attack-.58)/.31)*sin(Math.PI*q):0});
+    }
+    {
+      const word=v.words?.reduce((best,w)=>!best||w.d>best.d?w:best,null);
+      const timed=word?.d>.95;
+      const duration=timed?word.d:v.span;
+      const q=(t-(timed?word.t:v.t))/duration;
+      if(duration>((v.unit||timed) ? .95 : 2.75)&&q>0&&q<1){
+        const swell=sin(Math.PI*q)**2;
+        waves.push({anchor:score.position(timed?word.t:v.t),travel:-150+230*q,reach:55+118*swell,
+          weight:gain*(grey?1.35:2.1),alpha:.64*swell,split:0});
+      }
+    }
+    return waves;
+  }
+  const entryMarks=new WeakMap();
+  function entryDistances(score,arcs,start,offset,w,h){
+    // The chase camera may be a full lyric ahead of the predicted pose.
+    // Locate the actual crop once at the cut, never chase a moving edge.
+    start=Math.round(start*1e6)/1e6;
+    offset=Math.round(offset*1000)/1000;
+    const key=[start,offset,w,h].join('/');
+    const saved=entryMarks.get(score);
+    if(saved?.key===key)return saved.distances;
+    const anchor=present(score,camera(score,start,w,h,offset),start,null,w,h,offset);
+    const distances=arcs.map((arc,j)=>{
+      const last=arc.distance(j?anchor.echo:anchor.head);
+      let d=Math.min(last,arc.distance(anchor.u)-.38*w);
+      for(let n=0;n<160;n++,d-=16){
+        const p=project(anchor,visibleTrail(score.cues,arc.index(d),!!j));
+        if(Math.abs(p.x)>w*.5+46||Math.abs(p.y)>h*.515+46)break;
+      }
+      return d;
+    });
+    entryMarks.set(score,{key,distances});
+    return distances;
+  }
+  function inkHandoff(score,cam,move,w,h){
+    if(!move||score.modes.gesture!=='rhythm')return cam;
+    const {start,age,span,exit,offset}=move;
+    if(age<0||age>=span||!span)return cam;
+    let arcs=performances.get(score)?.arcs||handoffArcs.get(score);
+    if(!arcs){
+      arcs=[measureInk(score.cues,false),measureInk(score.cues,true)];
+      handoffArcs.set(score,arcs);
+    }
+    const drive=score.rhythm?.drive(start-offset);
+    const pace=drive?.pace??.5;
+    const beat=score.rhythm?.at(start-offset);
+    const force=.55*pace+.45*(beat?.kick??.35);
+    const view={...cam};
+    const behind=exit?null:entryDistances(score,arcs,start,offset,w,h);
+    for(const [j,name] of ['head','echo'].entries()){
+      const arc=arcs[j],d=arc.distance(cam[name]);
+      const phase=age/span,lag=j*(.16-.07*pace);
+      if(exit){
+        // Carry momentum through the outgoing dissolve, including the
+        // quieter grey offbeat. No stretching of already written ink.
+        const q=smooth((phase-lag)/(.9-lag));
+        view[name]=arc.index(d+q*Math.min(w*.45,235)*(.6+.55*force)*(j?.79:1));
+      }else{
+        const q=clamp((phase-lag)/(1-lag));
+        const advance=smooth(q+force*.65*q*(1-q));
+        view[name]=arc.index(mix(Math.min(behind[j],d),d,advance));
+      }
+    }
+    return view;
   }
   // Sample a separate camera path in audio time. Keys are fixed per score,
   // so a seek, a dropped preview frame and a 120 fps export agree.
@@ -1749,7 +1860,7 @@
   }
   const lyricTime=(raw,offset=0,delay=100)=>Math.max(0,raw+offset-delay/1000);
   if(typeof module==='object' && module.exports && typeof document==='undefined'){
-    module.exports={visibleTrail,analysePCM,validPulses,wantsAnalysis,beatSource,present,wordLife,sceneScope,preferences,sanitize,markers,songKey,schedule,scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
+    module.exports={inkWaves,inkDistance,inkHandoff,visibleTrail,analysePCM,validPulses,wantsAnalysis,beatSource,present,wordLife,sceneScope,preferences,sanitize,markers,songKey,schedule,scopeCamera,bottomWave,sourceTrace,scopePoint,scopeBands,scopeSweep,scopeAt,danceBeat,lyricTime,projectPlane,nearestBeat,frameShot,tipRate,rearLimit,scenes,energy,plan,point,trail,camera,project};return;
   }
 
   // Run the same scene code in a dedicated worker when WebCodecs is available.
@@ -2008,8 +2119,35 @@
       ctx.globalAlpha=clamp(alpha);ctx.lineWidth=weight;ctx.stroke();
     }
     const paths=new WeakMap();
-    function drawTrail(score,cam,flow,rawTime){
-      const {cues,rail}=score,beat=score.rhythm?.at(rawTime);
+    function fillRibbon(edges){
+      ctx.beginPath();
+      for(const p of edges)ctx.lineTo(p[0],p[1]);
+      for(let i=edges.length-1;i>=0;i--)ctx.lineTo(edges[i][2],edges[i][3]);
+      ctx.closePath();ctx.fill();
+    }
+    // A single continuous nib silhouette. A linear gradient measured from
+    // end to end used to erase both sides of a tight bend or a heart.
+    function writeNib(points,alpha,weight,pulse){
+      let k=points.length-1,d=0;
+      const reach=36+16*pulse,edges=[];
+      while(k>=0){
+        const p=points[k],a=points[k-1]||p,b=points[k+1]||p;
+        const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy);
+        if(len>1e-6){
+          const pressure=1+(.45+.85*pulse)*smooth(d/14)*(1-smooth((d-14)/(reach-14)));
+          const r=weight*.5*smooth(d/16)*pressure/len;
+          edges.push([p.x-dy*r,p.y+dx*r,p.x+dy*r,p.y-dx*r]);
+        }
+        if(d>=reach||!k)break;
+        d+=Math.hypot(p.x-a.x,p.y-a.y);k--;
+      }
+      if(k)stroke(points.slice(0,k+1),alpha,weight);
+      if(edges.length<2)return;
+      ctx.save();ctx.fillStyle=ctx.strokeStyle;ctx.globalAlpha=clamp(alpha);
+      fillRibbon(edges);ctx.restore();
+    }
+    function drawTrail(score,cam,flow,rawTime,t){
+      const {cues}=score,beat=score.rhythm?.at(rawTime);
       // Fade by distance along the stroke. A screen-space gradient would cut off
       // the returning branch at a U-turn. Keep the tail invisible on wide screens.
       const grid=72,rear=rearLimit(cues,cam,width/scale,height/scale);
@@ -2046,7 +2184,10 @@
             const weight=(grey?.64:.84)*(1+.32*(grey?beat?.echo||0:beat?.kick||0));
             // Taper only the last few projected pixels. A single continuous
             // gradient here avoids overlapping round caps at the moving tip.
-            if(u===tip&&points.length>2){
+            if(u===tip&&points.length>2&&score.modes.gesture==='rhythm'){
+              const pulse=(grey?beat?.echo:beat?.kick)||0;
+              writeNib(points,alpha*opacity,weight,pulse*Math.sqrt(score.modes.intensity/100));
+            }else if(u===tip&&points.length>2){
               const end=points.at(-1);
               let k=points.length-2;
               while(k>0&&Math.hypot(points[k].x-end.x,points[k].y-end.y)<24)k--;
@@ -2062,23 +2203,35 @@
           }
           last=opacity;
         }
-        // Sweep ink pressure along the existing stroke. On the word rail
-        // use world distance so short words do not stall the accent.
-        const sweep=beat?score.rhythm.drive(rawTime-(grey?.095:0)).count:0;
-        const phase=sweep-floor(sweep);
-        if(phase>0&&phase<1&&beat?.hit>0&&beat.age<1.6){
-          const crest=-1.32+phase*2.86;
-          const index=d=>rail?rail.index(cam.x+d*258):cam.u+d;
-          const left=Math.max(rear,index(crest-.47)),right=Math.min(tip,index(crest+.47));
-          if(right<=left)continue;
-          const wave=Array.from({length:40},(_,i)=>at(mix(left,right,i/39)));
-          const a=wave[0],b=wave.at(-1);
-          if(Math.hypot(a.x-b.x,a.y-b.y)<12)continue;
-          const color=grey?'#545a60':'#15171a';
-          const brush=ctx.createLinearGradient(a.x,a.y,b.x,b.y);
-          brush.addColorStop(0,color+'00');brush.addColorStop(.56,color);brush.addColorStop(1,color+'00');
-          ctx.strokeStyle=brush;
-          stroke(wave,alpha*Math.sqrt(beat.hit)*sin(Math.PI*phase),(grey?1.85:2.56)*Math.sqrt(score.modes.intensity/100));
+        const arc=performances.get(score)?.arcs[+grey];
+        if(!arc||!beat)continue;
+        const end=arc.distance(tip),begin=arc.distance(rear);
+        for(const wave of inkWaves(score,t,rawTime,grey)){
+          const {travel,anchor,reach,weight,split}=wave;
+          const center=arc.distance(anchor)+travel;
+          const left=Math.max(begin,center-reach),right=Math.min(end,center+reach);
+          if(right-left<2||wave.alpha<.005)continue;
+          const count=Math.ceil((right-left)/2.6),edge=[],echo=[];
+          let prev=at(arc.index(left-1)),p=at(arc.index(left));
+          for(let i=0;i<=count;i++){
+            const d=mix(left,right,i/count);
+            const next=at(arc.index(d+(right-left)/count));
+            const dx=next.x-prev.x,dy=next.y-prev.y,len=Math.hypot(dx,dy)||1;
+            const f=smooth(1-Math.abs(d-center)/reach)*smooth((end-d)/18)*smooth((d-begin)/75);
+            const r=weight*.5*f/len;
+            edge.push([p.x-dy*r,p.y+dx*r,p.x+dy*r,p.y-dx*r]);
+            if(split>.01){
+              const lift=(grey?-1:1)*8*split*f/len;
+              echo.push({x:p.x-dy*lift,y:p.y+dx*lift});
+            }
+            prev=p;p=next;
+          }
+          ctx.save();
+          ctx.globalAlpha=clamp(alpha*wave.alpha);
+          ctx.fillStyle=ctx.strokeStyle=grey?'#545a60':'#15171a';
+          fillRibbon(edge);
+          if(echo.length)stroke(echo,alpha*wave.alpha*split*.72,.54);
+          ctx.restore();
         }
       }
       ctx.strokeStyle=ink;
@@ -2822,16 +2975,27 @@
       const continuous=prior?.score===selected.score&&
         ((prior?.part?.toScope&&selected.part?.fromLines)||(prior?.part?.toLines&&selected.part?.fromScope));
       const leavingCut=prior?.plate==='cut'&&selected.plate!=='cut';
+      const lineScene=(s,time)=>s?.score.modes.lines&&!s.frame&&!s.plate&&
+        (s.part?.scene==='lines'||(!s.part&&!s.score.cues.findLast(v=>v.t<=time)?.cover));
+      const moving=prior&&!continuous&&base.modes.gesture==='rhythm'&&amount>0;
+      const start=t-age,offset=t-rawTime;
+      const wasInk=moving&&lineScene(prior,start-.001),isInk=moving&&lineScene(selected,start);
+      const liveExit=wasInk&&!isInk;
+      const returning=isInk&&!wasInk&&
+        (!leavingCut||base.colorClock(mark.time-.001,start-.001,prior.mark.time).index>=0);
+      const entrySpan=prior?.frame?span:Math.max(span,.82*amount);
       const overlap=prior&&!continuous&&!leavingCut&&age<span&&selected.plate!=='cut';
       if(overlap){
         // Lock the outgoing group, not its clock. Both cameras keep moving.
-        paint(prior,prior.frame?t:Math.max(0,t-age-.001),bins,rawTime,beats,rate);
+        paint(prior,prior.frame||liveExit?t:Math.max(0,start-.001),bins,rawTime,beats,rate,
+          liveExit?{start,age,span,offset,exit:true}:null);
         if(!dissolveLayer||dissolveLayer.width!==width||dissolveLayer.height!==height){
           dissolveLayer=newSurface();dissolveLayer.width=width;dissolveLayer.height=height;
         }
         dissolveLayer.getContext('2d').drawImage(canvas,0,0);
       }
-      paint(selected,t,bins,rawTime,beats,rate);
+      paint(selected,t,bins,rawTime,beats,rate,returning&&age<entrySpan?
+        {start,age,span:entrySpan,offset,exit:false}:null);
       if(leavingCut&&age<.18*amount){
         // Only the paper carries over. Never superimpose two different lyrics.
         const {index,color}=base.colorClock(mark.time-.001,t-age-.001,prior.mark.time);
@@ -2892,7 +3056,7 @@
       lines.forEach((line,i)=>ctx.fillText(line,0,(i-(lines.length-1)*.5)*142));
       ctx.restore();
     }
-    function paint({score,mark,plate,frame,part},t,bins,rawTime,beats,rate){
+    function paint({score,mark,plate,frame,part},t,bins,rawTime,beats,rate,move){
       if(score.ink&&!frame&&!plate&&(!part||part.scene==='lines'||part.scene==='scope'))score=score.ink;
       look=score.modes;
       let caption=1;
@@ -2931,8 +3095,11 @@
         drawFrame(shot);
         transition(shot,{album:0,palette:{blue:0,paper:1}});
         ctx.restore();
-      }else render(score,t,bins,rawTime,beats,rate,part);
-      if(cue.rail&&cue.unit&&cue.phrase.translation&&!plate&&!frame)inkCaption(cue.phrase,t);
+      }else render(score,t,bins,rawTime,beats,rate,part,move);
+      if(move?.exit)caption=0;
+      if(cue.rail&&cue.unit&&cue.phrase.translation&&!plate&&!frame){
+        if(!move?.exit||cue.phrase.t<move.start)inkCaption(cue.phrase,t);
+      }
       else if(cue.unit&&cue.phrase.translation&&(plate==='tide'||!plate&&!cue.plain)&&(!frame||t<frame.end)){
         const v=cue.phrase,age=t-v.t;
         ctx.save();ctx.setTransform(scale,0,0,scale,width/2,height*.84);
@@ -2990,7 +3157,7 @@
         ctx.drawImage(fog,-width*.1*(floor(time*25)%3),0,width*1.3,height);
       }
     }
-    function render(score,t,bins,rawTime,beats,rate,part){
+    function render(score,t,bins,rawTime,beats,rate,part,move){
       const scope=sceneScope(score,t,part);
       if(scope?.mix===1){
         // No camera, projected trails or lyric backgrounds in the sustained shot.
@@ -3022,6 +3189,7 @@
       }
       const predicted=camera(score,t,width/scale,height/scale,t-rawTime);
       let cam=scopeCamera(present(score,predicted,t,scope,width/scale,height/scale,t-rawTime),scope,width/scale);
+      if(!scope&&move)cam=inkHandoff(score,cam,move,width/scale,height/scale);
       if(part?.lock){
         const k=part.lock,target=score.cues[part.target]||current;
         cam={...cam,x:mix(cam.x,target.x,k),y:mix(cam.y,target.y,k),
@@ -3058,10 +3226,11 @@
       if(flow>0){
         ctx.save();
         const lock=part?.lock||0;
-        if(!scope)drawTrail(score,cam,flow*(1-.76*lock),rawTime);
+        if(!scope)drawTrail(score,cam,flow*(1-.76*lock),rawTime,t);
         const i=score.rail?score.cues.indexOf(current):floor(cam.u),level=energy(bins);
         for(let j=Math.max(0,i-3);j<=Math.min(score.cues.length-1,i+2);j++){
           const cue=score.cues[j];
+          if(move?.exit&&cue.t>=move.start-1e-6)continue;
           const opacity=1-smooth(lock/(cue===current ? .08 : .58));
           if(opacity&&!cue.framed&&!cue.scope&&!cue.plain)drawCue(cue,j,cam,t,level,flow*opacity);
         }
