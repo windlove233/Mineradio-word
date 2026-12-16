@@ -17,3 +17,10 @@
 !/.github/
 !/.github/workflows/
 !/.github/workflows/release.yml
+!/package.json
+!/package-lock.json
+!/scripts/
+!/scripts/*.mjs
+!/src/
+!/src/**/
+!/src/**/*.mjs

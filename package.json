@@ -1,0 +1,12 @@
+{
+  "name": "flowlyrics-mineradio",
+  "version": "1.2.5-rc.2",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/build.mjs --check && node tests/modules.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1"
+  }
+}
