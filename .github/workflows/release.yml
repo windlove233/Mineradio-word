@@ -30,6 +30,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/advance.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/choreography.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Verify package
         shell: pwsh
         run: ./package.ps1 -Version ($env:GITHUB_REF_NAME.Substring(1))
