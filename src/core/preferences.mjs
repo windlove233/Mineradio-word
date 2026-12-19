@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { clamp } from './math.mjs';
+import { sceneDefaults, sceneNames } from '../scenes/catalog.mjs';
 
-const defaults={lines:true,depth:true,record:true,scope:true,tide:false,orbit:false,cut:false,translation:true,delay:100,
+const defaults={...sceneDefaults,translation:true,delay:100,
   theme:'origin',font:'auto',weight:400,size:100,spacing:0,reveal:true,switchSpeed:100,follow:'line',popSpeed:100,camera:100,
   dissolve:100,frequency:24,adaptive:true,duet:false,mood:"auto",symbols:true,hearts:true,chase:false,analysis:'auto',gesture:'rhythm',intensity:100,grain:100,light:100,performance:'balanced',gpu:false};
 const choices={
@@ -15,8 +16,6 @@ const choices={
 };
 const ranges={delay:[-1000,1000,50],switchSpeed:[50,200,5],weight:[300,800,100],size:[70,135,5],spacing:[-5,25,1],
   popSpeed:[50,200,5],intensity:[40,160,5],camera:[0,150,5],dissolve:[0,150,5],frequency:[8,40,2],grain:[0,150,5],light:[0,150,5]};
-const sceneNames={auto:'自动',lines:'线条歌词',depth:'3D 歌词',tide:'归潮',cut:'跳色',record:'黑胶唱片',scope:'示波器',orbit:'星仪',plain:'纯白',out:'淡出'};
-const versePrints=['tide','cut'],restPrints=['orbit'];
 function sanitize(input){
   const result={...defaults};
   for(const key of Object.keys(defaults)){
@@ -56,4 +55,4 @@ function songKey(song){
   return 's'+hash.toString(16).padStart(16,'0');
 }
 
-export { choices, defaults, markers, preferences, ranges, restPrints, sanitize, sceneNames, songKey, versePrints };
+export { choices, defaults, markers, preferences, ranges, sanitize, sceneNames, songKey };

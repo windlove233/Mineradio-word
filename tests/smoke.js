@@ -325,6 +325,43 @@
    check(option('duet').checked,'duet song preference restored');
    check(option('mood').value==='airy'&&!option('symbols').checked,'mood and symbols restored');
    check(option('chase').checked,'chase song preference restored');
+   if(window.studioFixture){
+     const picker=el('flow-score-file'),choose=el('flow-score-load');
+     const oldClick=HTMLAnchorElement.prototype.click,oldUrl=URL.createObjectURL,oldConfirm=window.confirm;
+     let blob;
+     async function save(){
+       try{
+         HTMLAnchorElement.prototype.click=()=>{};
+         URL.createObjectURL=data=>{blob=data;return oldUrl.call(URL,data);};
+         el('flow-score-save').click();
+         return JSON.parse(await blob.text());
+       }finally{HTMLAnchorElement.prototype.click=oldClick;URL.createObjectURL=oldUrl;}
+     }
+     async function load(show,accept){
+       const data=new DataTransfer();
+       data.items.add(new File([JSON.stringify(show)],'show.json',{type:'application/json'}));
+       window.confirm=()=>accept;
+       try{
+         picker.click=()=>{};
+         choose.click();picker.files=data.files;
+         await picker.onchange();await tick();
+       }finally{delete picker.click;window.confirm=oldConfirm;}
+     }
+     const original=await save(),fixture=window.studioFixture;
+     await load(fixture,false);
+     check(option('theme').value==='midnight','cancel studio import without changes');
+     await load(fixture,true);
+     check(option('tide').checked&&el('flow-remember').checked&&
+       document.querySelector('#flowlyrics-motion li').textContent.includes('归潮'),'studio file applied');
+     check(JSON.stringify(await save())===JSON.stringify(fixture),'studio to MR round trip');
+     window.currentIdx=originalIndex?0:1;await tick();
+     check(!option('tide').checked&&!el('flow-remember').checked,'studio import limited to one track');
+     window.currentIdx=originalIndex;await tick();
+     await load({...fixture,points:[{scene:'out',time:999}]},true);
+     check(JSON.stringify(await save())===JSON.stringify(fixture),'invalid show refused');
+     await load(original,true);
+     check(option('theme').value==='midnight','original single-song show restored');
+   }
    el('flow-remember').click();
    const timeline=el('flowlyrics-motion');
    const framesSeen=new Set();
@@ -366,7 +403,7 @@
    timeline.querySelector('li button:last-child').click();await tick();
    check(stage.toDataURL()===beforeStyle,'remove scene restores automatic direction');
    const profileText=localStorage.getItem('flowlyrics.preferences.v2');
-   const importFile=document.querySelector('.flowlyrics-options input[type=file]');
+   const importFile=el('flow-profile-file');
    const importTest=async text=>{
      const files=new DataTransfer();
      files.items.add(new File([text],'profile.json',{type:'application/json'}));

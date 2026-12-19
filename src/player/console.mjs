@@ -3,6 +3,9 @@ import { floor } from '../core/math.mjs';
 import { choices, defaults, markers, preferences, ranges, sceneNames, songKey } from '../core/preferences.mjs';
 import { coverBitmap } from './mineradio.mjs';
 
+import { groups } from '../scenes/catalog.mjs';
+import { readProgram, writeProgram } from '../core/program.mjs';
+
 function createConsole({state,style,analysis,persist,update,syncExport,exportBox}){
   let activeKey='',artRequest;
   const panel=document.getElementById('fx-panel');
@@ -23,10 +26,10 @@ function createConsole({state,style,analysis,persist,update,syncExport,exportBox
     ${slider('popSpeed','切词速度')}
     <small data-follow-help></small></fieldset>`;
   motionBox.innerHTML=`<fieldset><legend>歌词场景</legend>
-    <div>${toggle('lines','线条歌词')}${toggle('depth','3D 歌词')}${toggle('tide','归潮')}${toggle('cut','跳色')}</div>
+    <div>${groups.verse.map(id=>toggle(id,sceneNames[id])).join('')}</div>
     <small></small></fieldset>
     <fieldset><legend>间奏场景</legend>
-    <div>${toggle('record','黑胶唱片')}${toggle('scope','示波器')}${toggle('orbit','星仪')}</div>
+    <div>${groups.rest.map(id=>toggle(id,sceneNames[id])).join('')}</div>
     <small></small></fieldset>`;
   const appearance=document.createElement('section'),system=document.createElement('section');
   lyricsBox.insertAdjacentHTML('beforeend',`<fieldset><legend>文字排版</legend>
@@ -49,13 +52,15 @@ function createConsole({state,style,analysis,persist,update,syncExport,exportBox
     <div class="flow-time"><input aria-label="歌曲时间" type="text" placeholder="分:秒" value="0:00">
     <button type="button">取当前时间</button></div>
     <div class="flow-time"><select aria-label="演出场景"></select><button type="button">写入场景</button></div>
+    <div><button type="button" id="flow-score-save">导出编排</button><button type="button" id="flow-score-load">导入编排</button></div>
+    <input type="file" accept=".json" hidden id="flow-score-file">
     <ol></ol><small role="status"></small></details>`);
   appearance.innerHTML=`<fieldset><legend>悬浮歌词 · 画面</legend>${select('theme','视觉预设')}
     ${slider('grain','胶片颗粒')}${slider('light','光影强度')}</fieldset>`;
   system.innerHTML=`<details><summary>悬浮歌词 · 性能与配置</summary>
     ${select('performance','预览')}${toggle('gpu','WebGL2 后期加速')}
     <div><button type="button">导出配置</button><button type="button">导入配置</button></div>
-    <input type="file" accept=".json" hidden><button type="button">恢复当前视觉默认值</button>
+    <input type="file" accept=".json" hidden id="flow-profile-file"><button type="button">恢复当前视觉默认值</button>
     <small role="status"></small></details>`;
   const boxes=[lyricsBox,motionBox,appearance,system];
   const remember=motionBox.querySelector('#flow-remember'),list=motionBox.querySelector('ol');
@@ -68,6 +73,25 @@ function createConsole({state,style,analysis,persist,update,syncExport,exportBox
   const notice=motionBox.querySelector('[role=status]');
   const clockText=t=>floor(t/60)+':'+(t%60).toFixed(2).padStart(5,'0');
   for(const [key,name] of Object.entries(sceneNames))sceneField.add(new Option(name,key));
+  const saveShow=motionBox.querySelector('#flow-score-save'),loadShow=motionBox.querySelector('#flow-score-load');
+  const scoreFile=motionBox.querySelector('#flow-score-file');
+  let requestedSong;
+  saveShow.onclick=()=>downloadJson('FlowLyrics-show.json',writeProgram(state.settings,state.points));
+  loadShow.onclick=()=>{requestedSong=state.selectedSong;scoreFile.click();};
+  scoreFile.onchange=async()=>{
+    const file=scoreFile.files[0],song=requestedSong,key=activeKey;
+    scoreFile.value='';
+    if(!file||!key)return;
+    try{
+      if(file.size>262144)throw Error('编排文件过大');
+      const show=readProgram(await file.text(),state.settings,window.audio?.duration);
+      if(!song||state.selectedSong!==song||key!==activeKey||window.playQueue?.[window.currentIdx]!==song)
+        throw Error('歌曲已切换，请重新导入');
+      if(!window.confirm('将编排应用到「'+(song.name||song.title||'未命名')+'」？将覆盖这首歌的视觉设置和时间轴，导入 '+show.points.length+' 个切换点。'))return;
+      state.saved.songs[key]=show;
+      syncProfile(song);persist();update();notice.textContent='已应用单曲编排';
+    }catch(error){notice.textContent=error.message||'无法读取编排';}
+  };
   function syncProfile(song){
     if(song!==state.selectedSong){
       analysis.stopAnalysis();
@@ -83,7 +107,7 @@ function createConsole({state,style,analysis,persist,update,syncExport,exportBox
     state.settings=local?.options||state.saved.global;state.points=local?.points||[];
     state.source=state.previous=undefined;
     remember.checked=!!local?.options;
-    remember.disabled=stamp.disabled=write.disabled=!activeKey;
+    remember.disabled=stamp.disabled=write.disabled=saveShow.disabled=loadShow.disabled=!activeKey;
     notice.textContent=activeKey?'':'请先选择歌曲';
     describe();showPoints();
   }
@@ -123,9 +147,10 @@ function createConsole({state,style,analysis,persist,update,syncExport,exportBox
   };
   const [download,upload,reset]=system.querySelectorAll('button'),file=system.querySelector('input[type=file]');
   const feedback=system.querySelector('[role=status]');
-  download.onclick=()=>{
+  download.onclick=()=>downloadJson('FlowLyrics-v2.json',JSON.stringify(state.saved,null,2));
+  function downloadJson(name,content){
     const link=document.createElement('a');
-    link.download='FlowLyrics-v2.json';link.href=URL.createObjectURL(new Blob([JSON.stringify(state.saved,null,2)],{type:'application/json'}));
+    link.download=name;link.href=URL.createObjectURL(new Blob([content],{type:'application/json'}));
     link.click();setTimeout(()=>URL.revokeObjectURL(link.href),10000);
   };
   upload.onclick=()=>file.click();

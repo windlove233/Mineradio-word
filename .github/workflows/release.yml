@@ -36,6 +36,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/choreography.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build offline Studio
+        run: npm run studio
       - name: Verify package
         shell: pwsh
         run: ./package.ps1 -Version ($env:GITHUB_REF_NAME.Substring(1))
@@ -60,4 +62,4 @@ jobs:
           $options=@('--verify-tag','--title',"FlowLyrics $version",'--notes-file','RELEASE.md')
           if ($version.Contains('-rc.')) { $options+='--prerelease' }
           $setup="dist/FlowLyrics-$version-Setup.exe"
-          gh release create $env:GITHUB_REF_NAME $archive "$archive.sha256" $setup "$setup.sha256" @options
+          gh release create $env:GITHUB_REF_NAME $archive "$archive.sha256" $setup "$setup.sha256" "dist/FlowLyrics-Studio.html" @options

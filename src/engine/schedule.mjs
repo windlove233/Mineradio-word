@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { markers, restPrints, versePrints } from '../core/preferences.mjs';
+import { markers } from '../core/preferences.mjs';
+import { scenes } from '../scenes/catalog.mjs';
 import { heartTracks, penScores } from './figures.mjs';
 import { inkPlan, plan } from './plan.mjs';
 import { nearestBeat } from './rhythm.mjs';
@@ -129,7 +130,7 @@ function schedule(lines,title,artist,duration,options,points=[],beats=[],kicks){
       const start=auto.time>0?time+(auto.time-clock):0;
       const boundary=Math.max(start,mark?.time||0);
       const info={scene,time:boundary,automatic:true};
-      if(scene==='orbit'||versePrints.includes(scene))return {score:base,mark:info,plate:scene};
+      if(scenes[scene].layer==='plate')return {score:base,mark:info,plate:scene};
       if(frame)return {score:base,mark:info,frame};
       if(scene==='record'&&base.modes.scope&&base.modes.orbit){
         if(!saved.has('autoRecord'))saved.set('autoRecord',plan(lines,title,artist,duration,{...options,scope:false},beats));
@@ -142,9 +143,9 @@ function schedule(lines,title,artist,duration,options,points=[],beats=[],kicks){
     if(name==='out'){
       return {...base.at(mark.time-.001,clock+(mark.time-time)-.001),mark};
     }
-    if(versePrints.includes(name)||restPrints.includes(name))return {score:base,mark,plate:name};
+    if(scenes[name].layer==='plate')return {score:base,mark,plate:name};
     if(!saved.has(name)){
-      const instrumental=name==='record'||name==='scope';
+      const instrumental=scenes[name].group==='rest';
       const modes={...options,lines:name==='lines',depth:name==='depth',tide:false,
         record:instrumental?name==='record':name!=='plain'&&options.record,
         scope:instrumental?name==='scope':name!=='plain'&&options.scope};

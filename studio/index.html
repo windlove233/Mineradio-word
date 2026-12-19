@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';worker-src blob:;img-src data: blob:">
+<title>FlowLyrics Studio · 单曲编排</title>
+<style>/* style */</style></head>
+<body>
+<header>
+ <h1><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 21C11 21 10 5 19 5M3 27C15 27 16 11 29 11M14 27C23 27 22 17 30 17"/></svg>FlowLyrics <em>Studio</em></h1>
+ <small>●　离线工作台</small>
+ <nav><button id="music">♫　载入音乐</button><button id="lrc">载入 LRC</button>
+ <button id="load">导入编排</button><button id="saveShow" class="primary">↓　导出编排</button></nav>
+ <input type="file" hidden id="musicFile" accept="audio/*,.ogg,.m4a,.flac,.wav,.mp3">
+ <input type="file" hidden id="lrcFile" accept=".lrc,.txt">
+ <input type="file" hidden id="showFile" accept=".json">
+</header>
+<main>
+ <section class="workspace">
+  <div class="song row"><strong id="title"></strong><small id="origin"></small><i></i><small id="perf"></small>
+    <button id="snapshot">存为 PNG</button><button id="fullscreen" title="全屏 (F)">全屏</button>
+  </div>
+  <div id="stage"><canvas id="screen" width="1280" height="720" aria-label="场景画面"></canvas></div>
+  <div class="transport">
+    <div class="clock"><button id="now" title="输入时间定位" aria-label="输入时间定位"></button><small id="total"></small></div>
+    <div class="controls">
+     <button id="previous" title="上一段" aria-label="上一段">Ⅰ◀</button>
+     <button id="toggle" class="primary" title="播放或暂停 (空格)" aria-label="播放">▶</button>
+     <button id="forward" title="下一段" aria-label="下一段">▶Ⅰ</button>
+    </div>
+    <div class="right">
+     <select id="speed" aria-label="播放速度"><option value=".5">0.5×</option><option value=".75">0.75×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select>
+     <button id="repeat" title="循环当前编排段" aria-pressed="false">循环</button>
+    </div>
+  </div>
+  <section class="timeline">
+    <div class="row"><b>场景时间轴</b><small id="count"></small><i></i>
+      <button id="undo" title="Ctrl Z">↶ 撤销</button><button id="redo" title="Ctrl Y">↷ 重做</button>
+    </div>
+    <div id="strip">
+      <div id="ruler"></div><canvas id="signal"></canvas><div id="clips"></div><div id="needle"></div>
+      <input id="seek" type="range" min="0" max="60" value="0" step=".001" aria-label="时间轴">
+    </div>
+    <div class="row" id="actions">
+      <span id="region"></span><i></i><button id="move" title="将当前段的起点移到播放头">移动起点</button><button id="remove">删除起点</button>
+    </div>
+  </section>
+ </section>
+ <aside>
+   <div class="tabs"><button id="scenesTab" aria-pressed="true">场景编排</button><button id="lyricsTab" aria-pressed="false">歌词定位</button></div>
+   <div id="scenesPanel">
+    <div class="row"><strong id="mode">跟随时间轴</strong><i></i><button id="followTrack">退出试播</button></div>
+    <div id="choices"></div>
+    <button id="insert" class="primary"></button>
+    <hr>
+    <div class="row"><b>画面与节奏</b><i></i><button id="reset">还原参数</button></div>
+    <div id="tuning"></div>
+    <details><summary>参与编排的场景</summary><div id="enabled"></div><small>关闭的场景会被跳过。重新写入该场景会自动开启。</small></details>
+   </div>
+   <div id="lyricsPanel" hidden><p>点击歌词定位，再切回场景编排。</p><div id="rows"></div></div>
+ </aside>
+</main>
+<footer><span id="status" role="status"></span><i></i><button id="demo">重载示例</button><button id="help">操作说明</button></footer>
+<dialog id="guide">
+ <h2>用音乐编排场景</h2>
+ <p>载入本地音乐和带时间戳的 LRC，也可直接拖入文件。同一时间的第二行会作为译文。文件在本页处理，不上传。</p>
+ <p>单击场景只试播，点击「写入」才会改动时间轴。「自动」把编排交还给引擎。跳色可能产生快速颜色变化。</p>
+ <p>拖动波形或点击时间数字定位。「回看转场」循环播放当前切换点前后几秒，可边看边调参数。再次点击即可退出。</p>
+ <p>空格播放或暂停，← → 前后移动半秒，按住 Shift 可逐帧定位（1/60 秒）。F 全屏，Esc 退出。</p>
+ <p>在支持编排导入的 MR 插件中选中同一首歌和「悬浮歌词」，到「动效 → 单曲演出 → 导入编排」。JSON 只含视觉参数和时间点，不含音源和歌词。歌词版本、拍点和校准偏移会影响实际画面。</p>
+ <p>关闭页面前请导出编排。音乐时长上限 15 分钟，音频文件上限 64 MB。</p>
+ <button class="primary" id="closeGuide">知道了</button>
+</dialog>
+<script>/* app */</script></body></html>

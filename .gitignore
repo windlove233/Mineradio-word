@@ -29,3 +29,7 @@
 !/installer/*.cs
 !/installer/*.nsi
 !/scripts/build-setup.ps1
+!/studio/
+!/studio/*.html
+!/studio/*.css
+!/studio/*.mjs
