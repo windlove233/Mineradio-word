@@ -23,6 +23,12 @@ function createExportPanel({style,state,scriptUrl,analysis}){
       <fieldset>
         <label>起点（秒）<input name="start" type="number" min="0" step=".01" value="0"></label>
         <label>终点（秒）<input name="end" type="number" min="0" step=".01" placeholder="到结尾"></label>
+        <div class="flow-encoder" hidden>
+          <strong>NVIDIA 显卡加速 · 可选</strong>
+          <small aria-live="polite"></small>
+          <button type="button" id="flow-ffmpeg">选择 ffmpeg.exe</button>
+          <button type="button" id="flow-ffmpeg-off" hidden>停用加速</button>
+        </div>
         <section hidden>
           <label>宽度<input name="width" type="number" min="320" max="3840" step="2" value="2560"></label>
           <label>高度<input name="height" type="number" min="240" max="2160" step="2" value="1440"></label>
@@ -55,6 +61,8 @@ function createExportPanel({style,state,scriptUrl,analysis}){
     #flowlyrics-export label :is(input,select){margin:0;width:47%;box-sizing:border-box;border:1px solid #ffffff24;
       border-radius:7px;color:inherit;background:#ffffff09;font:inherit;padding:5px}
     #flowlyrics-export small{display:block;overflow-wrap:anywhere;padding:5px 0}
+    #flowlyrics-export .flow-encoder{margin:10px 0;padding:10px;border-radius:10px;background:#ffffff08}
+    #flowlyrics-export .flow-encoder small{font-size:12px;line-height:1.5;opacity:.82}
     #flowlyrics-export button:not(:first-child),#flowlyrics-export fieldset button{margin-top:5px;color:inherit;cursor:pointer;border:1px solid #ffffff24}
     #flowlyrics-export progress{width:100%;height:6px;margin-top:7px;accent-color:#f4d28a}
     #flowlyrics-export .fx-sub{margin:6px 0 0;text-align:center;overflow-wrap:anywhere}`;
@@ -68,16 +76,29 @@ function createExportPanel({style,state,scriptUrl,analysis}){
   new MutationObserver(folderLabel).observe(document.documentElement,{attributes:true,attributeFilter:['data-flowlyrics-folder']});
   const profiles=[[1280,720,30,5],[1920,1080,30,12],[1920,1080,60,18],[3840,2160,30,38]];
   status.textContent='整首歌曲 · 保留原声';
-  function offerNvenc(){
-    if(document.documentElement.dataset.flowlyricsNvenc!=='1'||profiles.length>4)return;
-    profiles.push([2560,1440,120,48,'hevc']);
-    quality.add(new Option('2.5K · 120 fps　NVENC / 自定义'));
-    quality.selectedIndex=4;
-    custom.hidden=false;folderLabel();
-    status.textContent='2560 × 1440 · HEVC · 约 360–600 MB/分钟';
+  const encoder=advanced.querySelector('.flow-encoder');
+  function syncEncoder(){
+    const {flowlyricsNvenc,flowlyricsEncoder:mode,flowlyricsEncoderNote:note}=document.documentElement.dataset;
+    const ready=flowlyricsNvenc==='1';
+    encoder.hidden=!mode;
+    encoder.querySelector('small').textContent=note||(ready?'已配置 FFmpeg，可选 2.5K · 120 fps 或自定义画质。':
+      mode==='missing'?'原 FFmpeg 路径已失效。请重新选择，或继续使用通用编码。':
+      '普通导出无需设置。使用 NVENC 请从可信来源选择 ffmpeg.exe。');
+    encoder.querySelector('#flow-ffmpeg').textContent=ready?'更换 FFmpeg':'选择 ffmpeg.exe';
+    encoder.querySelector('#flow-ffmpeg-off').hidden=!ready&&mode!=='missing';
+    if(job)return;
+    if(ready&&profiles.length===4){
+      profiles.push([2560,1440,120,48,'hevc']);
+      quality.add(new Option('2.5K · 120 fps　NVENC / 自定义'));
+      quality.selectedIndex=4;
+      custom.hidden=false;folderLabel();
+      status.textContent='2560 × 1440 · HEVC · 约 360–600 MB/分钟';
+    }else if(!ready&&profiles.length===5){
+      const wasNative=quality.selectedIndex===4;
+      profiles.pop();quality.remove(4);
+      if(wasNative){quality.selectedIndex=1;custom.hidden=true;status.textContent='已切换到 1080p 通用编码';}
+    }
   }
-  offerNvenc();
-  window.addEventListener('DOMContentLoaded',offerNvenc,{once:true});
   quality.onchange=()=>{
     custom.hidden=quality.selectedIndex!==4;
     const [,,fps,mbps]=profiles[quality.selectedIndex];
@@ -94,6 +115,9 @@ function createExportPanel({style,state,scriptUrl,analysis}){
     status.textContent=batchLabel+(percent===100?'正在合并音画…':ext.toUpperCase()+' · '+percent+'%'+eta);
   }
   let job;
+  syncEncoder();
+  new MutationObserver(syncEncoder).observe(document.documentElement,{attributes:true,
+    attributeFilter:['data-flowlyrics-nvenc','data-flowlyrics-encoder','data-flowlyrics-encoder-note']});
   function syncExport(){
     if(!state.enabled){
       job?.abort();
@@ -193,6 +217,7 @@ function createExportPanel({style,state,scriptUrl,analysis}){
       if(!signal.aborted)console.warn('FlowLyrics export',err.name);
     }finally{
       job=null;batchLabel='';advanced.disabled=quality.disabled=false;meter.hidden=true;label.textContent='一键导出 MV';
+      syncEncoder();
     }
   };
   async function encodeSong(url,options,signal,item){

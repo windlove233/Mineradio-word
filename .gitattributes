@@ -1,0 +1,5 @@
+# The installer compares the shipped payloads byte for byte on Windows.
+/flowlyrics.js text eol=lf
+/flowlyrics-media.js text eol=lf
+/flowlyrics-nvenc.cjs text eol=lf
+/FlowLyrics.cmd text eol=crlf

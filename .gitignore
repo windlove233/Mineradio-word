@@ -1,5 +1,6 @@
 *
 !/.gitignore
+!/.gitattributes
 !/README.md
 !/LICENSE
 !/install.ps1
@@ -24,3 +25,7 @@
 !/src/
 !/src/**/
 !/src/**/*.mjs
+!/installer/
+!/installer/*.cs
+!/installer/*.nsi
+!/scripts/build-setup.ps1

@@ -19,6 +19,8 @@ function Assert-SameBytes($first,$second){
 }
 & $installer -PublicDir $stage -Check
 & $installer -PublicDir $stage
+Assert-SameBytes "$desktop\flowlyrics-nvenc.cjs" "$root\flowlyrics-nvenc.cjs"
+if(Test-Path "$desktop\flowlyrics-encoder.json"){throw 'Unexpected FFmpeg setting'}
 & $installer -PublicDir $stage -FFmpegPath $FFmpegPath
 & $installer -PublicDir $stage
 Assert-SameBytes "$stage\js\flowlyrics.js" "$root\flowlyrics.js"

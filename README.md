@@ -1,4 +1,4 @@
-# FlowLyrics 1.2.5-rc.3 · Mineradio 悬浮歌词
+# FlowLyrics 1.2.5-rc.4 · Mineradio 悬浮歌词
 
 FlowLyrics 是为 Windows 版 [Mineradio](https://github.com/XxHuberrr/Mineradio-paused) 2.2.0 制作的非官方悬浮歌词扩展。播放歌曲时自动编排画面，切换歌曲后重新生成。当前版本面向主播放窗口。
 
@@ -8,7 +8,7 @@ FlowLyrics 是为 Windows 版 [Mineradio](https://github.com/XxHuberrr/Mineradio
 
 **追光 · 独立运镜** 默认关闭。选择律动并开启线条或 3D 歌词后，在「动效 → 镜头与转场」勾选。双线沿原轨迹书写，镜头按节奏提前或稍晚抵达，焦点随后落定。3D 镜头水平绕行，最后五句保留原全景。可按单曲保存，导出沿用同一设置。经典模式或运镜幅度为 0 时不生效。
 
-1. **安装或更新**　已有配置可先在「系统」导出。完全退出 MR，解压 `FlowLyrics-1.2.5-rc.3.zip`，双击 `FlowLyrics.cmd`，按 1。按 2 可检查安装，按 3 可卸载。
+1. **安装或更新**　已有配置可先在「系统」导出。完全退出 MR，运行 `FlowLyrics-1.2.5-rc.4-Setup.exe`，确认目录，点击「安装或更新」。
 2. **启用**　重启 MR 并播放歌曲，按 P，选择「常用 → 视觉预设 → 悬浮歌词」。在「动效 → 镜头与转场 → 线条与转场」可选「律动 · 1.2」或「经典 · 1.1」。
 3. **调节力度**　启用线条歌词，选择律动并开启「跟随音乐强弱」。双线律动强度为 40% 至 160%，每步 5%，默认 100%。它调节重音下的加速幅度和墨迹粗细。镜头幅度与切词速度可以分别调节。
 4. **单曲保存**　若只想调整一首歌，先在「动效 → 单曲演出」勾选「为这首歌单独保存视觉设置」，再调整参数。
@@ -133,11 +133,12 @@ FlowLyrics 是为 Windows 版 [Mineradio](https://github.com/XxHuberrr/Mineradio
 
 - 在「片段与编码设置」中填写起止秒数即可截取片段，默认整首。片段沿用原曲演出时间，导出文件从零开始计时。
 - 「批量导出播放队列」依次处理整首歌曲，不改动当前播放进度。源文件、在线权限、可用歌词及节拍缓存会影响输出。通用模式可能需要允许连续下载。取消时保留已完成的成片。
+- 桌面端如需 NVIDIA 加速，打开「系统 → 片段与编码设置 → 选择 ffmpeg.exe」。确认程序来源后，播放器会检查是否包含 `hevc_nvenc` 和 `h264_nvenc`。检查通过即可选择 2.5K、120 fps。点击「停用加速」恢复通用编码。普通播放和通用导出无需配置 FFmpeg。
 - NVENC 可选 H.264 或 HEVC，宽高为偶数，范围为 320–3840 × 240–2160，帧率最高 120 fps，目标码率 2–200 Mbps。可选择本次运行的输出目录，保存后可打开文件夹。重启恢复默认目录。
 
 | 导出方式 | 画质 | 保存位置 |
 | --- | --- | --- |
-| 安装可选 NVENC 模块后默认 | 2560×1440，120 fps，HEVC / AAC，MP4 | `%USERPROFILE%\Downloads\FlowLyrics` |
+| 启用 NVIDIA 加速后默认 | 2560×1440，120 fps，HEVC / AAC，MP4 | `%USERPROFILE%\Downloads\FlowLyrics` |
 | 通用模式 | 720p30、1080p30（默认）、1080p60、2160p30 | MR 的下载位置 |
 
 NVENC 模式通过本机 FFmpeg 使用 NVIDIA 的第一个编码设备，显卡和播放器需要支持所选编码。每帧独立绘制，胶片底图按 25 Hz 复用。默认采用可变码率，目标 48 Mbps、上限 80 Mbps，音频为 48 kHz AAC 256 kbps。胶片颗粒多时成片每分钟可达约 600 MB。渲染时会在输出目录建立独立临时目录，存放解码音频和正在写入的视频。正常完成或取消后清理。成片名称附加随机后缀，保留以前导出的版本。编码失败会提示错误，不会自动降低帧率。
@@ -148,7 +149,13 @@ NVENC 模式通过本机 FFmpeg 使用 NVIDIA 的第一个编码设备，显卡�
 
 ## 安装或卸载
 
-仅适用于含有 `resources\app\public\index.html` 的解包版安装目录。退出 MR 后解压安装包，运行 `FlowLyrics.cmd`，按 1 安装或更新，按 2 检查兼容性，按 3 卸载。首次安装默认通用编码，更新保留已有 NVENC 配置。MR 升级后可先检查再重新安装。多份 MR 共存时请在 PowerShell 手动指定安装目录。
+仅适用于含有 `resources\app\public\index.html` 的解包版安装目录。推荐使用 Windows 10/11 的独立 EXE。它使用 NSIS 和系统自带的 .NET Framework 4.8，安装时无需运行 PowerShell 或安装 Node.js。退出 MR 后选择含 `Mineradio.exe` 的根目录。可用「检查」查看状态，用「修复」恢复入口，或用「卸载」移除插件并保留备份。
+
+安装需要对播放器目录有写权限。遇到 `0x80070020` 请从托盘完全退出 MR。遇到 `0x80070005` 请检查所列文件的只读属性、目录写入权限和 Windows 安全中心的保护历史记录。安装器不会自动提权或更改安全策略。
+
+候选版 EXE 尚未签名，Windows 可能显示未知发布者。请核对来源和发布页提供的 SHA-256。校验和用于检查文件一致性，不能证明发布者身份。
+
+旧版 ZIP 安装方式仍可用。退出 MR 后解压安装包，运行 `FlowLyrics.cmd`，按 1 安装或更新，按 2 检查兼容性，按 3 卸载。首次安装默认通用编码，更新保留已有 NVENC 配置。MR 升级后可先检查再重新安装。多份 MR 共存时请在 PowerShell 手动指定安装目录。
 
 ```powershell
 .\install.ps1 -PublicDir 'D:\Mineradio\resources\app\public'
@@ -156,13 +163,9 @@ NVENC 模式通过本机 FFmpeg 使用 NVIDIA 的第一个编码设备，显卡�
 
 安装脚本备份原页面到同目录的 `index.flowlyrics-original`，复制 `js\flowlyrics.js` 和 `js\flowlyrics-media.js`，并在 MR 模块加载完成后引入插件。编码库仅在导出时加载。备份只在首次安装时建立。重新运行脚本可更新插件。播放器升级可能还原页面，请先检查版本兼容性。
 
-要启用桌面端 1440p120，安装时额外指定可信的、支持 `hevc_nvenc` 的 FFmpeg 程序。仓库不含 FFmpeg。程序移动或升级后可重新执行此命令来更新路径。
+兼容的桌面版会在 MR 的 `desktop` 目录备份 `preload.js`，添加本地编码模块的加载入口。仅接受主播放窗口本地页面的导出请求，无需新增监听端口。卸载时移除该入口、模块和旧版安装目录中的编码配置。
 
-```powershell
-.\install.ps1 -PublicDir 'D:\Mineradio\resources\app\public' -FFmpegPath 'C:\path\to\ffmpeg.exe'
-```
-
-该选项在 MR 的 `desktop` 目录备份 `preload.js`，添加本地编码模块的加载入口，并把 FFmpeg 路径写到本地配置文件。只接受主播放窗口本地页面的导出请求，无需新增监听端口。卸载时一并移除该入口、模块和配置。
+FFmpeg 由用户提供。旧路径有效时仍可沿用，失效后自动提供通用画质。通过播放器选择或停用的设置保存在 `%LOCALAPPDATA%\FlowLyrics\encoder.json`，当前 Windows 用户的多个安装共享，优先于旧版配置。此设置随用户偏好保留，卸载后可自行删除。播放器不会将 FFmpeg 路径导出到歌词配置中。
 
 卸载命令会移除扩展和页面中的加载标签，保留备份。
 
@@ -196,6 +199,10 @@ NVENC 模式通过本机 FFmpeg 使用 NVIDIA 的第一个编码设备，显卡�
 | 离线逐帧绘制与视频编码 | `src/export/movie.mjs` |
 
 首次开发执行 `npm ci --ignore-scripts`。每次修改源码后运行 `npm run build`，将生成的 `flowlyrics.js` 与源码一起提交。打包前运行 `npm run check` 检查循环依赖、生成文件一致性、源码与安装脚本的引擎输出及 Worker 启动。
+
+### 构建 Windows 安装器
+
+使用 Windows、PowerShell 7、.NET Framework 4.8 和 NSIS 3 Unicode。运行 `npm run check` 后执行 `./scripts/build-setup.ps1`，可用 `-Compiler` 指定 makensis.exe 路径。EXE 和 SHA-256 校验文件输出到 dist。运行 `./tests/setup.ps1 -Mineradio 'D:\Mineradio'` 在隔离副本测试安装核心。加 `-TestExe` 会多次启动安装包。
 
 ## 验证
 

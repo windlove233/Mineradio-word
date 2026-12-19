@@ -15,11 +15,95 @@ function validateProfile(profile=[2560,1440,120,48,'hevc']){
     rate<2||rate>200||!['hevc','h264'].includes(codec))throw Error('Invalid profile');
   return {width,height,fps,rate,codec};
 }
-function connect(ffmpeg,folder){
+// Only the isolated preload can resolve the File selected by the user. Never
+// accept an executable path from the page, a postMessage or an imported profile.
+function encoderSettings(local,legacy){
+  function read(){
+    try{
+      const file=fs.existsSync(local)?local:legacy;
+      if(!fs.existsSync(file))return {};
+      const data=JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));
+      if(data.owner!=='FlowLyrics'||typeof data.ffmpeg!=='string')return {invalid:true};
+      return data.ffmpeg?{ffmpeg:data.ffmpeg}:{};
+    }catch{return {invalid:true};}
+  }
+  function save(ffmpeg){
+    if(ffmpeg&&!validEncoder(ffmpeg))throw Error('Invalid FFmpeg selection');
+    fs.mkdirSync(path.dirname(local),{recursive:true});
+    const temp=local+'.'+randomUUID()+'.tmp';
+    try{
+      fs.writeFileSync(temp,JSON.stringify({owner:'FlowLyrics',ffmpeg}),{flag:'wx'});
+      fs.renameSync(temp,local);
+    }finally{try{fs.unlinkSync(temp);}catch{}}
+  }
+  return {read,save};
+}
+function validEncoder(file){
+  try{
+    return typeof file==='string'&&path.isAbsolute(file)&&path.basename(file).toLowerCase()==='ffmpeg.exe'&&
+      fs.statSync(file).isFile();
+  }catch{return false;}
+}
+function inspectEncoder(file){
+  return new Promise((resolve,reject)=>{
+    const probe=spawn(file,['-nostdin','-hide_banner','-encoders'],{windowsHide:true,stdio:['ignore','pipe','ignore']});
+    let result='';
+    const timer=setTimeout(()=>{probe.kill();reject(Error('FFmpeg 检查超时'));},8000);
+    probe.stdout.on('data',chunk=>{if(result.length<256000)result+=chunk;});
+    probe.once('error',()=>{clearTimeout(timer);reject(Error('无法运行所选 FFmpeg'));});
+    probe.once('close',code=>{
+      clearTimeout(timer);
+      if(code!==0||!result.includes('hevc_nvenc')||!result.includes('h264_nvenc'))
+        reject(Error('请选择同时支持 HEVC 和 H.264 NVENC 的 FFmpeg'));
+      else resolve();
+    });
+  });
+}
+function connect(ffmpeg,folder,settings){
   if(window!==window.top||location.hostname!=='127.0.0.1'||location.protocol!=='http:')return;
   const tag='flowlyrics-nvenc-v1';
   let active,choosing=false;
   const defaultFolder=folder;
+  function publish(note=''){
+    const data=document.documentElement.dataset;
+    const ready=validEncoder(ffmpeg);
+    data.flowlyricsNvenc=ready?'1':'0';
+    if(settings){
+      data.flowlyricsEncoder=ready?'ready':ffmpeg||settings.read().invalid?'missing':'off';
+      data.flowlyricsEncoderNote=note;
+    }
+  }
+  async function useFile(file){
+    if(!file||active||choosing)return;
+    choosing=true;
+    try{
+      const selected=require('electron').webUtils.getPathForFile(file);
+      if(!validEncoder(selected)){publish('请选择本机的 ffmpeg.exe');return;}
+      if(!window.confirm('将运行以下程序检查编码支持。请确认来源可信。\n\n'+selected))return;
+      publish('正在检查编码器…');
+      await inspectEncoder(selected);
+      settings.save(selected);
+      ffmpeg=selected;
+      publish();
+    }catch(err){publish(err.code?'无法保存设置，请检查用户目录权限':err.message);}
+    finally{choosing=false;}
+  }
+  function selectEncoder(){
+    // Chromium needs a connected picker. Keep the file handle private to
+    // the isolated preload and release the element on selection or cancel.
+    const host=document.createElement('div');
+    host.hidden=true;
+    const input=document.createElement('input');
+    input.type='file';input.accept='.exe';
+    host.attachShadow({mode:'closed'}).append(input);
+    document.body.append(host);
+    input.addEventListener('cancel',()=>host.remove(),{once:true});
+    input.addEventListener('change',event=>{
+      host.remove();
+      if(event.isTrusted)useFile(input.files[0]);
+    },{once:true});
+    try{input.showPicker();}catch{host.remove();publish('无法打开文件选择框，请重试');}
+  }
   // Only a native picker can select the destination. No paths from page messages.
   function choose(){
     if(choosing||active||process.platform!=='win32')return;
@@ -45,6 +129,13 @@ function connect(ffmpeg,folder){
   }
   document.addEventListener('click',event=>{
     if(!event.isTrusted||!event.target.closest?.('#flowlyrics-export'))return;
+    if(settings&&!active&&!choosing&&!event.target.matches(':disabled')){
+      if(event.target.id==='flow-ffmpeg')selectEncoder();
+      if(event.target.id==='flow-ffmpeg-off'){
+        try{settings.save('');ffmpeg='';publish();}
+        catch{publish('未能保存设置，请检查用户目录权限');}
+      }
+    }
     if(event.target.id==='flow-folder')choose();
     if(event.target.id==='flow-default-folder'&&!active){
       folder=defaultFolder;document.documentElement.dataset.flowlyricsFolder=folder;
@@ -60,6 +151,11 @@ function connect(ffmpeg,folder){
     if(cancel){if(active?.id===id)active.stop();return;}
     const port=event.ports[0];
     if(!port)return;
+    if(choosing||!validEncoder(ffmpeg)){
+      if(!choosing)publish();
+      port.postMessage({error:choosing?'请先完成选择':'FFmpeg 路径已失效，请重新选择或使用通用编码'});
+      port.close();return;
+    }
     if(active){port.postMessage({error:'另一个 NVENC 导出正在进行'});port.close();return;}
     const run={id,stop:()=>cleanup()};
     active=run;
@@ -159,13 +255,17 @@ function connect(ffmpeg,folder){
     restartTimer();port.postMessage({ready:true});
   });
   window.addEventListener('DOMContentLoaded',()=>{
-    document.documentElement.dataset.flowlyricsNvenc='1';
+    publish();
     document.documentElement.dataset.flowlyricsFolder=folder;
   });
 }
 module.exports=connect;
 module.exports.validateProfile=validateProfile;
-if(process.versions.electron&&process.type==='renderer'&&fs.existsSync(path.join(__dirname,'flowlyrics-encoder.json'))){
-  const {ffmpeg}=require('./flowlyrics-encoder.json');
-  connect(ffmpeg,path.join(os.homedir(),'Downloads','FlowLyrics'));
+module.exports.encoderSettings=encoderSettings;
+module.exports.validEncoder=validEncoder;
+module.exports.inspectEncoder=inspectEncoder;
+if(process.versions.electron&&process.type==='renderer'){
+  const local=path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'AppData','Local'),'FlowLyrics','encoder.json');
+  const settings=encoderSettings(local,path.join(__dirname,'flowlyrics-encoder.json'));
+  connect(settings.read().ffmpeg,path.join(os.homedir(),'Downloads','FlowLyrics'),settings);
 }

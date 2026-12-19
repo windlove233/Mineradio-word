@@ -39,6 +39,17 @@ jobs:
       - name: Verify package
         shell: pwsh
         run: ./package.ps1 -Version ($env:GITHUB_REF_NAME.Substring(1))
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          if (!(Get-Command makensis.exe -ErrorAction SilentlyContinue) -and !(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          ./scripts/build-setup.ps1
+      - name: Exercise packaged Windows setup in an isolated fixture
+        shell: pwsh
+        run: ./tests/setup.ps1 -Mineradio fixture -TestExe
       - name: Publish verified archive
         shell: pwsh
         env:
@@ -48,4 +59,5 @@ jobs:
           $archive="dist/FlowLyrics-$version.zip"
           $options=@('--verify-tag','--title',"FlowLyrics $version",'--notes-file','RELEASE.md')
           if ($version.Contains('-rc.')) { $options+='--prerelease' }
-          gh release create $env:GITHUB_REF_NAME $archive "$archive.sha256" @options
+          $setup="dist/FlowLyrics-$version-Setup.exe"
+          gh release create $env:GITHUB_REF_NAME $archive "$archive.sha256" $setup "$setup.sha256" @options

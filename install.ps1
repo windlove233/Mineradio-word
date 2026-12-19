@@ -38,6 +38,19 @@ $config=Join-Path $desktop 'flowlyrics-encoder.json'
 $hook="`n;try{require('./flowlyrics-nvenc.cjs')}catch(e){console.warn('FlowLyrics NVENC unavailable',e.message)}`n"
 $pre=if(Test-Path -LiteralPath $preload){$utf8.GetString([IO.File]::ReadAllBytes($preload))}else{''}
 $hasHook=$pre.Contains($hook)
+$supportsDesktop=$pre.Contains("exposeInMainWorld('desktopWindow'")
+$bridge=Join-Path $PSScriptRoot 'flowlyrics-nvenc.cjs'
+$knownNative=@(
+  (Get-FileHash -LiteralPath $bridge).Hash
+  'BBB878C1AAB3F3539B31BF895A76DD9CFAA4F8FE4270BC8B0122D7FA0D427BD6'
+  '44C60F54ED96BC61B3B4243CE54DA585885CECCAEDF02772F8461CA08E267D82'
+)
+if((Test-Path -LiteralPath $native) -and (Get-FileHash -LiteralPath $native).Hash -notin $knownNative){
+  throw 'Unrecognized FlowLyrics desktop module'
+}
+if((Test-Path -LiteralPath $config) -and (Get-Content -LiteralPath $config -Raw -Encoding UTF8 | ConvertFrom-Json).owner -ne 'FlowLyrics'){
+  throw 'Unrecognized encoder configuration'
+}
 $package=Join-Path (Split-Path $public -Parent) 'package.json'
 if(Test-Path -LiteralPath $package){
   $info=Get-Content -LiteralPath $package -Encoding UTF8 -Raw | ConvertFrom-Json
@@ -53,14 +66,7 @@ if(!$Remove){
   }
   if($html.Contains($tag) -and !$html.Contains($marker+$tag)){throw 'Conflicting FlowLyrics script location'}
   if($pre.Contains('flowlyrics-nvenc.cjs') -and !$hasHook){throw 'Unrecognized desktop integration'}
-  if(!$hasHook -and (Test-Path -LiteralPath $config) -and (Test-Path -LiteralPath $native)){
-    $existing=Get-Content -LiteralPath $config -Encoding UTF8 -Raw | ConvertFrom-Json
-    if($existing.owner -eq 'FlowLyrics' -and $pre.Contains("exposeInMainWorld('desktopWindow'") -and
-        (Get-Content -LiteralPath $native -TotalCount 2 | Select-String 'desktop preload')){
-      Write-Warning 'MR replaced its preload file. The existing FlowLyrics encoder hook will be restored.'
-      $restoreHook=$true
-    }
-  }
+  if($hasHook -and !$supportsDesktop){throw 'Unsupported desktop preload'}
 }
 if($Check){
   Write-Output "Compatible layout: $public"
@@ -75,8 +81,7 @@ if($Check){
 if($FFmpegPath -and !$Remove){
   $exe=Get-Item -LiteralPath $FFmpegPath
   if($exe.Name -ne 'ffmpeg.exe' -or $exe.PSIsContainer){throw 'Expected an absolute path to ffmpeg.exe'}
-  if(!$pre.Contains("exposeInMainWorld('desktopWindow'")){throw 'Unsupported desktop preload'}
-  if(!$hasHook -and !$restoreHook -and ((Test-Path -LiteralPath $native) -or (Test-Path -LiteralPath $config))){throw 'Unexpected existing NVENC files'}
+  if(!$supportsDesktop){throw 'Unsupported desktop preload'}
 }
 if($Remove){
   if(!$html.Contains($tag)){throw 'FlowLyrics is not installed'}
@@ -84,13 +89,9 @@ if($Remove){
   if($original.Contains($tag)){throw 'Unexpected HTML. Restore manually.'}
   if($hasHook){
     [IO.File]::WriteAllText($preload,$pre.Replace($hook,''),$utf8)
-    if((Test-Path -LiteralPath $native) -and ((Get-FileHash -LiteralPath $native).Hash -eq (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'flowlyrics-nvenc.cjs')).Hash)){
-      Remove-Item -LiteralPath $native
-    }
-    if((Test-Path -LiteralPath $config) -and ((Get-Content -LiteralPath $config -Raw | ConvertFrom-Json).owner -eq 'FlowLyrics')){
-      Remove-Item -LiteralPath $config
-    }
   }
+  if(Test-Path -LiteralPath $native){Remove-Item -LiteralPath $native}
+  if(Test-Path -LiteralPath $config){Remove-Item -LiteralPath $config}
   [IO.File]::WriteAllText($index,$original,$utf8)
   if((Get-Content -LiteralPath $plugin -TotalCount 2) -match 'FlowLyrics for Mineradio'){
     Remove-Item -LiteralPath $plugin
@@ -111,8 +112,8 @@ if(!$html.Contains($tag)){
   [IO.File]::WriteAllText($index,$html.Replace($marker,$marker+$tag),$utf8)
 }
 if((Get-FileHash -LiteralPath $plugin).Hash -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'flowlyrics.js')).Hash){throw 'Copy verification failed'}
-if($FFmpegPath -or $hasHook -or $restoreHook){
-  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'flowlyrics-nvenc.cjs') -Destination $native -Force
+if($supportsDesktop){
+  Copy-Item -LiteralPath $bridge -Destination $native -Force
   if($FFmpegPath){
     [IO.File]::WriteAllText($config,(@{owner='FlowLyrics';ffmpeg=$exe.FullName}|ConvertTo-Json),$utf8)
   }
@@ -121,6 +122,6 @@ if($FFmpegPath -or $hasHook -or $restoreHook){
     if(!(Test-Path -LiteralPath $backupPreload)){Copy-Item -LiteralPath $preload -Destination $backupPreload}
     [IO.File]::WriteAllText($preload,$pre+$hook,$utf8)
   }
-  Write-Output 'FlowLyrics NVENC enabled.'
+  Write-Output 'Desktop export settings installed. Choose FFmpeg in the player to enable NVENC.'
 }
 Write-Output 'FlowLyrics installed. Restart Mineradio.'
