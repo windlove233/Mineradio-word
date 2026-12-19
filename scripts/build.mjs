@@ -7,7 +7,12 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const output = new URL('../flowlyrics.js', import.meta.url);
 // The same classic script runs in MR, Web Workers and the Node tests.
 // Keep the entry local and load the media encoder only during export.
+const page=await readFile(new URL('../studio/index.html',import.meta.url),'utf8');
+const css=await readFile(new URL('../studio/style.css',import.meta.url),'utf8');
+const template='<style>'+css.replace(':root{',':host{').replace('body{','.editor{')+'</style><div class="editor">'+
+  page.split('<body>')[1].split('<script>')[0]+'</div>';
 const result = await build({
+  define:{MR_EDITOR_HTML:JSON.stringify(template.replaceAll('\r\n','\n')),MR_EMBEDDED:'true'},
   absWorkingDir: root,
   entryPoints: ['src/entry.mjs'],
   platform: 'browser',

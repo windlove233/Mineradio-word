@@ -348,6 +348,47 @@
        }finally{delete picker.click;window.confirm=oldConfirm;}
      }
      const original=await save(),fixture=window.studioFixture;
+     async function editor(){
+       el('flow-edit').click();
+       for(let i=0;i<100;i++){
+         await wait(40);
+         const root=el('flow-editor')?.firstChild.shadowRoot;
+         if(root&&!root.getElementById('apply').disabled)return root;
+         if(!root)break;
+       }
+       throw Error('editor failed '+document.querySelector('#flowlyrics-motion [role=status]').textContent);
+     }
+     const pos=audio.currentTime,desk=await editor();
+     check(desk.getElementById('screen').clientWidth>200&&!desk.getElementById('music'),'embedded editor visible');
+     check(desk.getElementById('rows').children.length===lyricsLines.length,'MR lyrics in editor');
+     check(desk.getElementById('tune-theme').value==='midnight','MR song profile in editor');
+     const seek=desk.getElementById('seek');
+     seek.value=2.25;seek.dispatchEvent(new Event('input'));
+     desk.querySelector('[data-scene="tide"]').click();desk.getElementById('insert').click();
+     check(JSON.stringify(await save())===JSON.stringify(original),'draft isolated');
+     desk.getElementById('apply').click();await tick();
+     check(!el('flow-editor')&&audio.paused&&audio.currentTime===pos,'MR position preserved');
+     check((await save()).points.some(p=>p.time===2.25&&p.scene==='tide'),'editor applied');
+     await audio.play();
+     const preview=await editor();
+     check(audio.paused,'editor pauses playing MR');
+     preview.getElementById('toggle').click();await wait(250);
+     check(+preview.getElementById('seek').value>audio.currentTime&&audio.paused,'independent preview clock');
+     preview.querySelector('[data-scene="orbit"]').click();preview.getElementById('insert').click();
+     try{
+       window.confirm=()=>false;preview.getElementById('back').click();
+       check(el('flow-editor')?.open,'protect dirty draft');
+       window.confirm=()=>true;preview.getElementById('back').click();
+     }finally{window.confirm=oldConfirm;}
+     await tick();
+     check(!audio.paused&&!(await save()).points.some(p=>p.scene==='orbit'),'resume MR and discard draft');
+     audio.pause();audio.currentTime=pos;
+     const again=await editor();
+     window.currentIdx=originalIndex?0:1;await tick();
+     again.getElementById('apply').click();
+     check(again.getElementById('status').textContent.includes('歌曲已切换')&&!el('flow-remember').checked,'stale editor blocked');
+     again.getElementById('back').click();window.currentIdx=originalIndex;await tick();
+     await load(original,true);
      await load(fixture,false);
      check(option('theme').value==='midnight','cancel studio import without changes');
      await load(fixture,true);

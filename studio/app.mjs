@@ -8,7 +8,8 @@ import { createRenderer } from '../src/render/renderer.mjs';
 import { clock, parseLrc, place, pointAt, segment } from './timeline.mjs';
 import { decode, example, transport, wave } from './transport.mjs';
 
-const $=id=>document.getElementById(id);
+export function mountEditor(root,host){
+const $=id=>root.getElementById(id);
 const color={lines:'#366c67',depth:'#515c85',tide:'#945b47',cut:'#9a4e64',record:'#66547c',
   scope:'#806433',orbit:'#466782',plain:'#555e65',auto:'#37515a',out:'#424347'};
 const icons={
@@ -22,7 +23,7 @@ const icons={
 };
 const renderer=createRenderer($('screen'));
 renderer.resize(1280,720);
-const player=transport(draw);
+const player=transport(draw,host?.volume);
 const bins=new Uint8Array(2048);
 let song,settings,points,score,audition=null,review=null,looping=false,busy=false,dirty=false;
 let history=[],future=[],controls={},dragging=false,lastRow,lastClip,lastMode;
@@ -72,14 +73,14 @@ function compile(){
     }
   }
   renderer.textures.clear();
-  score=schedule(song.lines,song.title,song.example?'FlowLyrics Studio':'',song.duration,modes,timeline,song.beats);
+  score=schedule(song.lines,song.title,song.example?'FlowLyrics Studio':song.artist||'',song.duration,{...modes,art:song.art},timeline,song.beats,modes.follow==='line'?song.kicks:undefined);
 }
 function refresh(){
   compile();drawClips();seek(player.time(),true);
 }
 function draw(t,playing){
   const before=performance.now();
-  const time=lyricTime(t,0,settings.delay);
+  const time=lyricTime(t,song.offset,settings.delay);
   const offset=Math.floor(t*song.rate),left=song.buffer.getChannelData(0);
   const right=song.buffer.numberOfChannels>1?song.buffer.getChannelData(1):left;
   for(let i=0;i<bins.length;i++)bins[i]=Math.min(255,Math.max(0,128+64*((left[offset+i]||0)+(right[offset+i]||0))));
@@ -132,14 +133,14 @@ function drawClips(){
 }
 function initSong(){
   $('seek').max=song.duration;text('total',' / '+clock(song.duration));
-  text('title',song.title);text('origin',song.example?'示例曲':'本地音频');
+  text('title',song.title);text('origin',host?'MR · 当前歌曲':song.example?'示例曲':'本地音频');
   $('ruler').replaceChildren(...Array.from({length:7},(_,i)=>{
     const span=document.createElement('span');span.textContent=clock(song.duration*i/6).slice(0,5);return span;
   }));
   $('rows').replaceChildren(...song.lines.map(v=>{
     const button=document.createElement('button'),tag=document.createElement('time');
     tag.textContent=clock(v.t);button.append(tag,v.text);
-    button.onclick=()=>seek(v.t+settings.delay/1000+.08);
+    button.onclick=()=>seek(v.t-(song.offset||0)+settings.delay/1000+.08);
     return button;
   }));
   if(!song.lines.length)text('rows','尚未载入歌词。纯音乐可直接预览间奏场景。');
@@ -178,7 +179,7 @@ function buildControls(){
         clearReview();
         audition=id;
         if(id==='cut')note('跳色包含快速颜色变化。整句随重音切换，逐词随词变色。');
-        else if(!song.lines.length&&group==='verse')note('当前没有歌词，载入 LRC 后可以预览歌词场景。');
+        else if(!song.lines.length&&group==='verse')note('当前没有歌词，请先在播放器中载入歌词。');
         else note('正在试播「'+sceneNames[id]+'」。写入后才会改变编排。');
         refresh();
       };
@@ -264,8 +265,12 @@ $('reset').onclick=()=>{checkpoint();for(const k of Object.keys(controls))settin
 $('repeat').onclick=()=>{looping=!looping;$('repeat').setAttribute('aria-pressed',looping);seek(player.time());};
 $('speed').onchange=()=>seek(player.time(),true);
 $('now').onclick=()=>{
-  const value=prompt('输入分:秒或秒数，支持小数',clock(player.time()));
-  if(value===null)return;
+  $('targetTime').value=clock(player.time());$('jump').returnValue='';
+  $('jump').showModal();$('targetTime').select();
+};
+$('jump').onclose=()=>{
+  if($('jump').returnValue!=='seek')return;
+  const value=$('targetTime').value;
   const match=/^(?:(\d+):)?(\d+(?:\.\d{1,3})?)$/.exec(value.trim());
   const t=match?Number(match[1]||0)*60+Number(match[2]):NaN;
   if(!Number.isFinite(t)||t>song.duration||match[1]&&match[2]>=60)return note('请输入歌曲范围内的时间',true);
@@ -282,10 +287,11 @@ function toggle(){
 }
 $('toggle').onclick=$('screen').onclick=toggle;
 $('fullscreen').onclick=async()=>{
-  try{if(document.fullscreenElement)await document.exitFullscreen();else await $('stage').requestFullscreen();}
+  try{if(root.fullscreenElement)await document.exitFullscreen();else await $('stage').requestFullscreen();}
   catch{note('当前浏览器不支持全屏',true);}
 };
-document.addEventListener('keydown',e=>{
+root.addEventListener('keydown',e=>{
+  if(host)e.stopPropagation();
   if(busy||$('guide').open||e.target.matches('input,select,textarea')||e.altKey)return;
   if(e.ctrlKey||e.metaKey){
     if(['z','y'].includes(e.key.toLowerCase())){e.preventDefault();$(e.shiftKey||e.key==='y'?'redo':'undo').click();}
@@ -301,9 +307,9 @@ for(const name of ['lyrics','scenes'])$(name+'Tab').onclick=()=>{
   for(const k of ['lyrics','scenes']){
     $(k+'Tab').setAttribute('aria-pressed',name===k);$(k+'Panel').hidden=name!==k;
   }
-  document.querySelector('aside').scrollTop=0;
+  root.querySelector('aside').scrollTop=0;
 };
-$('demo').onclick=loadExample;
+if(!host)$('demo').onclick=loadExample;
 $('help').onclick=()=>$('guide').showModal();
 $('closeGuide').onclick=()=>$('guide').close();
 function download(name,blob){
@@ -315,6 +321,21 @@ $('snapshot').onclick=()=>{
   const time=clock(player.time()).replace(':','-');
   $('screen').toBlob(blob=>download('FlowLyrics-'+time+'.png',blob));
 };
+buildControls();
+const observer=new ResizeObserver(()=>wave($('signal'),song));
+if(typeof MR_EMBEDDED==='undefined'?host:MR_EMBEDDED){
+  song=host.song;settings={...host.settings};points=host.points.slice();
+  player.load(song.buffer,host.position);
+  initSong();
+  observer.observe($('strip'));
+  note('试播后点击写入，再应用到本曲。返回会保留 MR 原播放位置。');
+  return {
+    get dirty(){return dirty;},
+    pause(){player.pause();},
+    snapshot,
+    stop(){cancelAnimationFrame(queued);observer.disconnect();player.dispose();renderer.textures.clear();}
+  };
+}
 $('saveShow').onclick=()=>{
   const data=writeProgram(settings,points);
   download('FlowLyrics-show.json',new Blob([data],{type:'application/json'}));
@@ -376,5 +397,6 @@ for(const [id,name] of [['music','musicFile'],['lrc','lrcFile'],['load','showFil
 document.addEventListener('dragover',e=>e.preventDefault());
 document.addEventListener('drop',e=>{e.preventDefault();loadFiles(Array.from(e.dataTransfer.files));});
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true;}});
-buildControls();loadExample();
-new ResizeObserver(()=>wave($('signal'),song)).observe($('strip'));
+loadExample();
+observer.observe($('strip'));
+}

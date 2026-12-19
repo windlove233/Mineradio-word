@@ -12,7 +12,7 @@ async function bundle(entry,define={}){
   return result.outputFiles[0].text;
 }
 const worker=await bundle('worker.mjs');
-const app=await bundle('app.mjs',{ANALYSIS_WORKER:JSON.stringify(worker)});
+const app=await bundle('standalone.mjs',{MR_EMBEDDED:'false',ANALYSIS_WORKER:JSON.stringify(worker)});
 const css=await read('style.css');
 const html=(await read('index.html')).replace('/* style */',()=>css)
   .replace('/* app */',()=>app.replace(/<\/script/gi,'<\\/script'));

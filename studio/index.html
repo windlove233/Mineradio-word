@@ -61,14 +61,16 @@
  </aside>
 </main>
 <footer><span id="status" role="status"></span><i></i><button id="demo">重载示例</button><button id="help">操作说明</button></footer>
+<dialog id="jump"><form method="dialog"><label>定位到分:秒或秒数 <input id="targetTime" required></label>
+ <button value="seek" class="primary">定位</button><button value="cancel" formnovalidate>取消</button></form></dialog>
 <dialog id="guide">
  <h2>用音乐编排场景</h2>
- <p>载入本地音乐和带时间戳的 LRC，也可直接拖入文件。同一时间的第二行会作为译文。文件在本页处理，不上传。</p>
+ <p id="sourceHelp">载入本地音乐和带时间戳的 LRC，也可直接拖入文件。同一时间的第二行会作为译文。文件在本页处理，不上传。</p>
  <p>单击场景只试播，点击「写入」才会改动时间轴。「自动」把编排交还给引擎。跳色可能产生快速颜色变化。</p>
  <p>拖动波形或点击时间数字定位。「回看转场」循环播放当前切换点前后几秒，可边看边调参数。再次点击即可退出。</p>
  <p>空格播放或暂停，← → 前后移动半秒，按住 Shift 可逐帧定位（1/60 秒）。F 全屏，Esc 退出。</p>
- <p>在支持编排导入的 MR 插件中选中同一首歌和「悬浮歌词」，到「动效 → 单曲演出 → 导入编排」。JSON 只含视觉参数和时间点，不含音源和歌词。歌词版本、拍点和校准偏移会影响实际画面。</p>
- <p>关闭页面前请导出编排。音乐时长上限 15 分钟，音频文件上限 64 MB。</p>
+ <p id="saveHelp">在支持编排导入的 MR 插件中选中同一首歌和「悬浮歌词」，到「动效 → 单曲演出 → 导入编排」。JSON 只含视觉参数和时间点，不含音源和歌词。歌词版本、拍点和校准偏移会影响实际画面。</p>
+ <p id="fileHelp">关闭页面前请导出编排。音乐时长上限 15 分钟，音频文件上限 64 MB。</p>
  <button class="primary" id="closeGuide">知道了</button>
 </dialog>
 <script>/* app */</script></body></html>

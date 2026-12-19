@@ -31,8 +31,8 @@ function mount(){
   const state={saved,settings:saved.global,points:[],selectedSong:null,enabled:false};
   function persist(){
     state.saved.enabled=state.enabled;
-    try{localStorage.setItem(storageKey,JSON.stringify(state.saved));}
-    catch{window.showToast?.('悬浮歌词设置未能保存');}
+    try{localStorage.setItem(storageKey,JSON.stringify(state.saved));return true;}
+    catch{window.showToast?.('悬浮歌词设置未能保存');return false;}
   }
   let score,track,media,token,length,duration,failed=false;
   const grid=document.getElementById('preset-grid');

@@ -5,6 +5,7 @@ import { coverBitmap } from './mineradio.mjs';
 
 import { groups } from '../scenes/catalog.mjs';
 import { readProgram, writeProgram } from '../core/program.mjs';
+import { openEditor } from './editor.mjs';
 
 function createConsole({state,style,analysis,persist,update,syncExport,exportBox}){
   let activeKey='',artRequest;
@@ -47,6 +48,7 @@ function createConsole({state,style,analysis,persist,update,syncExport,exportBox
     <button type="button" data-clear-beats>清空节奏缓存</button>
     <small data-clear-status></small></details>
     <details><summary>单曲演出</summary>
+    <button type="button" id="flow-edit">编排本曲 MV</button>
     <label><input type="checkbox" id="flow-remember">为这首歌单独保存视觉设置</label>
     <small>时间轴仅用于当前歌曲。未勾选的场景会跳过。</small>
     <div class="flow-time"><input aria-label="歌曲时间" type="text" placeholder="分:秒" value="0:00">
@@ -71,6 +73,25 @@ function createConsole({state,style,analysis,persist,update,syncExport,exportBox
     motionBox.querySelector('[data-clear-status]').textContent=ok?'节奏缓存已清空，当前歌曲继续播放。':'此环境无法清空缓存。';
   };
   const notice=motionBox.querySelector('[role=status]');
+  const edit=motionBox.querySelector('#flow-edit');
+  edit.onclick=async()=>{
+    edit.disabled=true;
+    const key=activeKey;
+    try{
+      await openEditor(state,analysis,show=>{
+        if(key!==activeKey)throw Error('歌曲已切换，请重新打开编排');
+        const backup=state.saved.songs[key];
+        state.saved.songs[key]=show;
+        if(!persist()){
+          if(backup)state.saved.songs[key]=backup;
+          else delete state.saved.songs[key];
+          throw Error('保存失败，请检查本地存储空间后重试');
+        }
+        syncProfile(state.selectedSong);update();notice.textContent='本曲编排已保存，可在「系统」导出 MV';
+      });
+    }catch(error){notice.textContent=error.message||'无法打开单曲编排';}
+    finally{edit.disabled=false;}
+  };
   const clockText=t=>floor(t/60)+':'+(t%60).toFixed(2).padStart(5,'0');
   for(const [key,name] of Object.entries(sceneNames))sceneField.add(new Option(name,key));
   const saveShow=motionBox.querySelector('#flow-score-save'),loadShow=motionBox.querySelector('#flow-score-load');

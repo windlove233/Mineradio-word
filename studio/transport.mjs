@@ -39,8 +39,8 @@ export async function decode(file){
 
 // One clock for sound and pictures. A seek or speed change restarts the
 // buffer at the same absolute sample, including after the user switches tabs.
-export function transport(onFrame){
-  let ctx,source,origin=0,when=0,speed=1,buffer,raf,range,pending=0;
+export function transport(onFrame,volume=1){
+  let ctx,gain,source,origin=0,when=0,speed=1,buffer,raf,range,pending=0;
   function time(){
     if(!source)return origin;
     const t=origin+(ctx.currentTime-when)*speed;
@@ -61,7 +61,7 @@ export function transport(onFrame){
     source=ctx.createBufferSource();
     source.buffer=buffer;source.playbackRate.value=speed;
     if(range){source.loop=true;source.loopStart=range.start;source.loopEnd=range.end;}
-    source.connect(ctx.destination);
+    source.connect(gain);
     when=ctx.currentTime;
     source.onended=()=>{stop();origin=buffer.duration;onFrame(origin,false);};
     source.start(when,origin);
@@ -69,11 +69,15 @@ export function transport(onFrame){
   }
   return {
     load(b,t=0){stop();buffer=b;origin=t;range=null;},
+    dispose(){stop();buffer=null;ctx?.close();},
     time,
     get playing(){return !!source;},
     pause(){stop();onFrame(origin,false);},
     async play(loop){
-      ctx??=new AudioContext();
+      if(!ctx){
+        ctx=new AudioContext();gain=ctx.createGain();
+        gain.gain.value=volume;gain.connect(ctx.destination);
+      }
       const token=++pending;
       await ctx.resume();
       if(token!==pending||source)return;
