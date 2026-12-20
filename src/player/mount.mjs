@@ -5,10 +5,11 @@ import { schedule } from '../engine/schedule.mjs';
 import { createAnalysis } from './analysis.mjs';
 import { createConsole } from './console.mjs';
 import { createExportPanel } from './export-panel.mjs';
-import { kickTimes, playbackBeats, playbackMap, timingOffset } from './mineradio.mjs';
+import { guardFallbackNotices, kickTimes, playbackBeats, playbackMap, timingOffset } from './mineradio.mjs';
 import { createRenderer } from '../render/renderer.mjs';
 
 function mount(){
+  guardFallbackNotices(window);
   const scriptUrl=document.currentScript?.src;
   if(document.getElementById('flowlyrics-stage'))return;
   const canvas=document.createElement('canvas');
@@ -141,7 +142,10 @@ function mount(){
     }
     const a=window.audio;
     if(!a){visible(false);return;}
-    if(!song||!(a.currentSrc||a.src||a.srcObject)||a.error){stopAnalysis();visible(false);return;}
+    // On a failed switch MR can still expose the previous audio URL.
+    const stale=Number.isFinite(a.__mineradioTrackSwitchToken)&&Number.isFinite(window.trackSwitchToken)&&
+      a.__mineradioTrackSwitchToken!==window.trackSwitchToken;
+    if(stale||!song||!(a.currentSrc||a.src||a.srcObject)||a.error){stopAnalysis();visible(false);return;}
     const lyrics=window.lyricsLines||[];
     const seconds=Number.isFinite(a.duration)?a.duration:0;
     const mr=playbackBeats(),beats=resolvePulses(song,a,mr,state.settings,status);

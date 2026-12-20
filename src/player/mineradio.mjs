@@ -20,3 +20,16 @@ async function coverBitmap(song){
 }
 
 export { coverBitmap, kickTimes, playbackBeats, playbackMap, timingOffset };
+
+// MR 2.2 waits for a 260 ms fade inside a synchronous overflow loop.
+// Trim before insertion only on builds with that exact loop. Fixed hosts
+// and normal close/expiry animations are left alone.
+export function guardFallbackNotices(host){
+  const show=host.showSourceFallbackNotice;
+  if(typeof show!=='function'||!String(show).includes('while (stack.children.length > 4) removeSourceFallbackCard(stack.lastElementChild);'))return;
+  host.showSourceFallbackNotice=function(...args){
+    const stack=host.document.getElementById('source-fallback-stack');
+    if(stack)while(stack.childElementCount>=4)stack.lastElementChild.remove();
+    return show.apply(this,args);
+  };
+}

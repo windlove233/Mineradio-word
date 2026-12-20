@@ -5,8 +5,9 @@ const root=path.resolve(process.argv[3]||'.lab/public');
 if (!fs.existsSync(path.join(root,'js/index-loader.js')) ||
     !fs.existsSync(path.join(root,'js/flowlyrics.js'))) throw Error('Expected patched Mineradio public folder');
 fs.mkdirSync('.lab',{recursive:true});
-const fixture=process.argv[5]?JSON.parse(fs.readFileSync(process.argv[5],'utf8')):null;
-const script='window.studioFixture='+JSON.stringify(fixture)+';\n'+fs.readFileSync('tests/smoke.js','utf8');
+const fallback=process.argv[5]==='--fallback';
+const fixture=!fallback&&process.argv[5]?JSON.parse(fs.readFileSync(process.argv[5],'utf8')):null;
+const script='window.studioFixture='+JSON.stringify(fixture)+';\n'+fs.readFileSync(fallback?'tests/fallback.js':'tests/smoke.js','utf8');
 const server=http.createServer((req,res)=>{
  const name=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
  if(req.headers.host!=='127.0.0.1:'+server.address().port){res.writeHead(403);res.end();return;}
@@ -54,5 +55,5 @@ server.listen(0,'127.0.0.1',()=>{
  'http://127.0.0.1:'+server.address().port],{windowsHide:true,stdio:['ignore','ignore','pipe']});
  proc.once('exit',(code)=>{if(!server.listening)return;console.log('browser exit',code);finish(1)});
  proc.stderr.on('data',d=>{if(/Uncaught|FlowLyrics|FATAL/.test(String(d)))console.log(String(d).slice(0,250))});
- timeout=setTimeout(()=>{console.error('No renderer response');finish(1)},130000);
+ timeout=setTimeout(()=>{console.error('No renderer response');finish(1)},fallback?30000:130000);
 });
