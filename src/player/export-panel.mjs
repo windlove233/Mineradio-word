@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+import { skinPanel } from './skin.mjs';
 import { floor } from '../core/math.mjs';
 import { songKey } from '../core/preferences.mjs';
 import { beatSource, wantsAnalysis } from '../engine/audio.mjs';
@@ -45,27 +46,7 @@ function createExportPanel({style,state,scriptUrl,analysis}){
     <progress hidden max="100" aria-label="导出进度"></progress>
     <button type="button" id="flow-open-folder" hidden>打开保存目录</button>
     <div class="fx-sub" role="status"></div>`;
-  style.textContent+=`
-    #flowlyrics-export{margin:4px 0 12px}
-    #flowlyrics-export button{width:100%;height:38px;display:flex;gap:8px;align-items:center;justify-content:center;
-      border-radius:11px;font-size:13px;background:linear-gradient(105deg,rgba(244,210,138,.16),rgba(244,210,138,.04))}
-    #flowlyrics-export button:hover{background:rgba(244,210,138,.22)}
-    #flowlyrics-export select{box-sizing:border-box;width:100%;margin-top:7px;padding:6px 9px;border:1px solid #ffffff24;
-      border-radius:8px;color:#eee7d8;background:#ffffff0a;font:inherit;font-size:12px;cursor:pointer;color-scheme:dark}
-    #flowlyrics-export option{background:#222629}
-    #flowlyrics-export [hidden]{display:none!important}
-    #flowlyrics-export details{margin-top:9px;font-size:12px}
-    #flowlyrics-export summary{cursor:pointer;padding:6px 0}
-    #flowlyrics-export fieldset{border:0;padding:0;min-width:0}
-    #flowlyrics-export label{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:4px 0}
-    #flowlyrics-export label :is(input,select){margin:0;width:47%;box-sizing:border-box;border:1px solid #ffffff24;
-      border-radius:7px;color:inherit;background:#ffffff09;font:inherit;padding:5px}
-    #flowlyrics-export small{display:block;overflow-wrap:anywhere;padding:5px 0}
-    #flowlyrics-export .flow-encoder{margin:10px 0;padding:10px;border-radius:10px;background:#ffffff08}
-    #flowlyrics-export .flow-encoder small{font-size:12px;line-height:1.5;opacity:.82}
-    #flowlyrics-export button:not(:first-child),#flowlyrics-export fieldset button{margin-top:5px;color:inherit;cursor:pointer;border:1px solid #ffffff24}
-    #flowlyrics-export progress{width:100%;height:6px;margin-top:7px;accent-color:#f4d28a}
-    #flowlyrics-export .fx-sub{margin:6px 0 0;text-align:center;overflow-wrap:anywhere}`;
+  skinPanel(exportBox);
   const exportButton=exportBox.querySelector('button'),label=exportButton.querySelector('span');
   const status=exportBox.querySelector('[role=status]');
   const quality=exportBox.querySelector('select'),meter=exportBox.querySelector('progress');

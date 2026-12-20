@@ -279,7 +279,8 @@
    check(stage.toDataURL()===movingNib,'duet restores RC2');
    setFlow('intensity','160');await tick();
    check(strength.parentElement.querySelector('output').textContent==='160%'&&stage.toDataURL()!==movingNib,'ink intensity changes paused shot');
-   setFlow('intensity','100');await tick();
+   strength.parentElement.querySelector('.fx-reset-one').click();await tick();
+   check(strength.value==='100'&&option('lines').parentElement.classList.contains('on')===option('lines').checked,'MR slider reset and toggle indicator');
    check(stage.toDataURL()===movingNib,'restoring 100% restores ink');
    audio.currentTime=3.3;await tick();audio.currentTime=1.5;await tick();
    check(stage.toDataURL()===movingNib,'beat-driven ink returns to same frame');
@@ -358,7 +359,11 @@
        }
        throw Error('editor failed '+document.querySelector('#flowlyrics-motion [role=status]').textContent);
      }
+     const group=el('flow-edit').closest('details'),head=group.querySelector('summary');
+     check(getComputedStyle(head).display==='flex'&&getComputedStyle(el('flowlyrics-export').querySelector('summary')).display==='flex','MR fold headers visible');
+     head.click();await tick();check(group.open,'open single song controls');
      const pos=audio.currentTime,desk=await editor();
+     check(getComputedStyle(desk.getElementById('toggle')).getPropertyValue('--fc-accent').trim()===getComputedStyle(document.documentElement).getPropertyValue('--fc-accent').trim(),'editor inherits MR accent');
      check(desk.getElementById('screen').clientWidth>200&&!desk.getElementById('music'),'embedded editor visible');
      check(desk.getElementById('rows').children.length===lyricsLines.length,'MR lyrics in editor');
      check(desk.getElementById('tune-theme').value==='midnight','MR song profile in editor');

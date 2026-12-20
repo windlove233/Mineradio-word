@@ -91,7 +91,10 @@ function draw(t,playing){
     text('perf',hz+(elapsed/frames).toFixed(1)+' ms/帧');
     measure=playing?before:0;frames=elapsed=0;
   }
-  text('toggle',playing?'Ⅱ':'▶');
+  if($('toggle').dataset.playing!==String(playing)){
+    $('toggle').dataset.playing=playing;
+    $('toggle').querySelector('path').setAttribute('d',playing?'M5 4h5v16H5zm9 0h5v16h-5z':'M6 4v16l13-8z');
+  }
   $('toggle').setAttribute('aria-label',playing?'暂停':'播放');
   $('seek').value=t;
   $('needle').style.left=(t/song.duration*100)+'%';

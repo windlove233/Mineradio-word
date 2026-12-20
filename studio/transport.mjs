@@ -99,7 +99,7 @@ export function transport(onFrame,volume=1){
 export function wave(canvas,song){
   const w=canvas.width=Math.max(2,Math.round(canvas.clientWidth*2)),h=canvas.height=94;
   const ctx=canvas.getContext('2d'),samples=song.buffer.getChannelData(0);
-  ctx.fillStyle='#85bbae';
+  ctx.fillStyle=getComputedStyle(canvas).color;
   for(let x=0;x<w;x+=4){
     const start=Math.floor(x/w*samples.length),end=Math.floor((x+4)/w*samples.length);
     const step=Math.max(1,Math.floor((end-start)/256));

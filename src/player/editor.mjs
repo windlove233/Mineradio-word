@@ -15,12 +15,13 @@ export async function openEditor(state,analysis,apply){
   const dialog=document.createElement('dialog');
   dialog.id='flow-editor';
   dialog.setAttribute('aria-label','单曲 MV 编排');
-  dialog.style.cssText='width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:#131719;overflow:auto;cursor:auto;-webkit-app-region:no-drag';
+  dialog.style.cssText='width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:transparent;overflow:auto;cursor:auto;-webkit-app-region:no-drag';
   const container=document.createElement('div'),root=container.attachShadow({mode:'open'});
   dialog.append(container);
   root.innerHTML=MR_EDITOR_HTML;
   const $=id=>root.getElementById(id);
-  root.querySelector('header small').textContent='Mineradio · 单曲 MV';
+  root.querySelector('h1').textContent='单曲 MV 编排';
+  root.querySelector('header small').textContent='MINERADIO VISUALS　·　FLOW LYRICS';
   root.querySelector('nav').innerHTML='<button id="back">返回 MR</button><button id="apply" class="primary" disabled>应用到本曲</button>';
   $('demo').remove();
   $('sourceHelp').textContent='直接使用当前歌曲、歌词与校准。试听、拖动和循环不会改变播放器进度。';
@@ -28,6 +29,7 @@ export async function openEditor(state,analysis,apply){
   $('fileHelp').remove();
   const main=root.querySelector('main');
   main.hidden=true;
+  dialog.tabIndex=-1;
   $('status').textContent='正在读取当前歌曲和节拍…';
   let editor,resume=false,finish;
   const closed=new Promise(resolve=>{finish=resolve;});
@@ -42,7 +44,7 @@ export async function openEditor(state,analysis,apply){
   };
   dialog.oncancel=e=>{e.preventDefault();$('back').click();};
   document.body.append(dialog);
-  dialog.showModal();
+  dialog.showModal();dialog.focus();
   try{
     const response=await fetch(url,{signal});
     if(!response.ok||Number(response.headers.get('Content-Length'))>64*1024*1024)

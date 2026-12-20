@@ -53,11 +53,10 @@ function mount(){
     <div class="pc-desc">空间运镜 · 曲线引导</div>`;
   const style=document.createElement('style');
   style.textContent=`
-    #flowlyrics-preset .pc-icon{color:#e2be8e}
-    #flowlyrics-preset:focus-visible{outline:2px solid #8ce3d8;outline-offset:2px}
+    #flowlyrics-preset:focus-visible{outline:2px solid var(--fc-accent);outline-offset:2px}
     body.flowlyrics-on #bottom-bar.visible:not(.soft-hidden),body.flowlyrics-on #top-right .icon-btn,
     body.flowlyrics-on #bottom-handle,body.flowlyrics-on .desktop-window-controls button,
-    body.flowlyrics-on #fx-fab,body.flowlyrics-on #playlist-panel.peek{background-color:rgba(32,46,48,.82)!important}
+    body.flowlyrics-on #fx-fab,body.flowlyrics-on #playlist-panel.peek{background-color:rgba(0,0,0,.65)!important}
     body.flowlyrics-home #flowlyrics-stage{z-index:1!important}
     body.flowlyrics-home #canvas-container,body.flowlyrics-on #canvas-container{opacity:0!important}
   `;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+import { skinPanel, panelStyle } from './skin.mjs';
 import { floor } from '../core/math.mjs';
 import { choices, defaults, markers, preferences, ranges, sceneNames, songKey } from '../core/preferences.mjs';
 import { coverBitmap } from './mineradio.mjs';
@@ -48,7 +49,7 @@ function createConsole({state,style,analysis,persist,update,syncExport,exportBox
     <button type="button" data-clear-beats>清空节奏缓存</button>
     <small data-clear-status></small></details>
     <details><summary>单曲演出</summary>
-    <button type="button" id="flow-edit">编排本曲 MV</button>
+    <button type="button" class="active" id="flow-edit"><svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.5" fill="none"><path d="M3 5h14M3 10h8M3 15h14M14 8v5"/></svg>编排本曲 MV</button>
     <label><input type="checkbox" id="flow-remember">为这首歌单独保存视觉设置</label>
     <small>时间轴仅用于当前歌曲。未勾选的场景会跳过。</small>
     <div class="flow-time"><input aria-label="歌曲时间" type="text" placeholder="分:秒" value="0:00">
@@ -127,7 +128,7 @@ function createConsole({state,style,analysis,persist,update,syncExport,exportBox
     const local=state.saved.songs[activeKey];
     state.settings=local?.options||state.saved.global;state.points=local?.points||[];
     state.source=state.previous=undefined;
-    remember.checked=!!local?.options;
+    remember.checked=!!local?.options;remember.parentElement.classList.toggle('on',remember.checked);
     remember.disabled=stamp.disabled=write.disabled=saveShow.disabled=loadShow.disabled=!activeKey;
     notice.textContent=activeKey?'':'请先选择歌曲';
     describe();showPoints();
@@ -144,7 +145,7 @@ function createConsole({state,style,analysis,persist,update,syncExport,exportBox
       };
       remove.textContent='删除';
       remove.onclick=()=>savePoints(state.points.filter(p=>p!==point));
-      row.append(jump,remove);list.append(row);
+      jump.className=remove.className='fx-mini-btn';row.append(jump,remove);list.append(row);
     }
   }
   function savePoints(rows){
@@ -191,7 +192,7 @@ function createConsole({state,style,analysis,persist,update,syncExport,exportBox
   function describe(){
     for(const box of boxes)for(const control of box.querySelectorAll('[data-flow]')){
       const key=control.dataset.flow;
-      if(control.type==='checkbox')control.checked=state.settings[key];
+      if(control.type==='checkbox'){control.checked=state.settings[key];control.parentElement.classList.toggle('on',control.checked);}
       else control.value=state.settings[key];
       const value=control.parentElement.querySelector('output');
       if(value)value.textContent=state.settings[key]+(key==='frequency'?' 句':key==='weight'?'':'%');
@@ -220,7 +221,7 @@ function createConsole({state,style,analysis,persist,update,syncExport,exportBox
       state.settings.record||state.settings.scope?'前奏、间奏、尾奏及纯音乐均使用所选场景。':'纯白背景，显示歌名与歌手。';
   }
   for(const box of boxes){
-    box.className='flowlyrics-options';
+    box.className='flowlyrics-options';skinPanel(box);
     for(const control of box.querySelectorAll('[data-flow]')){
       const key=control.dataset.flow;
       control.oninput=()=>{
@@ -238,29 +239,7 @@ function createConsole({state,style,analysis,persist,update,syncExport,exportBox
     #fx-panel.flowlyrics-selected [data-fx-page="lyrics"]>.fx-console-group:not([data-fx-console-group="desktop"]):not([data-fx-console-group="display"]),
     #fx-panel.flowlyrics-selected [data-fx-page="lyrics"] [data-fx-console-group="display"] [data-fx-console-entry]:not(#lyric-source-seg),
     #fx-panel.flowlyrics-selected [data-fx-page="lyrics"] [data-fx-console-group="display"] .fx-fold-title small{display:none!important}
-    .flowlyrics-options fieldset{margin:5px 0 16px;padding:12px;border:1px solid #ffffff20;border-radius:14px;min-width:0}
-    .flowlyrics-options legend{padding:0 6px;font-size:14px;font-weight:600}
-    .flowlyrics-options fieldset>div{display:grid;grid-template-columns:1fr 1fr;gap:7px}
-    .flowlyrics-options label{display:flex;align-items:center;gap:7px;padding:10px 8px;border-radius:9px;
-      cursor:pointer;font-size:13px;background:#ffffff09;border:1px solid #ffffff16}
-    .flowlyrics-options label:has(:checked){background:#e2be8e19;color:#f4d5ac;border-color:#e2be8e70}
-    .flowlyrics-options input{accent-color:#e2be8e;cursor:pointer;margin:0}
-    .flowlyrics-options input[type="checkbox"]{appearance:auto;width:15px;height:15px}
-    .flowlyrics-options label+label:has(output){margin-top:8px;flex-wrap:wrap}
-    .flowlyrics-options output{margin-left:auto;font-variant-numeric:tabular-nums}
-    .flowlyrics-options input[type="range"]{width:100%}
-    .flowlyrics-options small{display:block;font-size:12px;opacity:.72;line-height:1.6;margin-top:9px}
-    .flowlyrics-options details{border-top:1px solid #ffffff20;padding:10px 0;font-size:13px}
-    .flowlyrics-options summary{cursor:pointer;padding:6px;font-weight:600}
-    .flowlyrics-options :is(button,select,input[type=text]){cursor:pointer;border:1px solid #ffffff24;border-radius:8px;
-      background:#ffffff0b;color:inherit;font:inherit;padding:7px;margin:3px 0;color-scheme:dark;min-width:0}
-    .flowlyrics-options button:hover{background:#e2be8e25}
-    .flowlyrics-options select{margin-left:auto}
-    .flowlyrics-options option{background:#25272b}
-    .flowlyrics-options label:has(output){flex-wrap:wrap}
-    .flowlyrics-options :is(.flow-time,li,details>div){display:flex;gap:6px}
-    .flowlyrics-options :is(.flow-time,li,details>div)>:first-child{flex:1}
-    .flowlyrics-options ol{padding:0;max-height:240px;overflow:auto}
+    ${panelStyle}
   `;
   function syncConsole(){
     syncExport();
