@@ -59,12 +59,16 @@ async function verify(){
  tide.click();check(!tide.checked,'disable');button('undo');check(tide.checked,'restore');
  seek(23.7);
  const before=frame(),n=by('count').textContent;
+ const frameSelect=by('frame');
+ frameSelect.value='tall';frameSelect.dispatchEvent(new Event('change'));
+ check(by('screen').width===720&&by('screen').height===1280,'portrait dimensions');
  const frames=new Set();
  for(const id of ['lines','depth','tide','cut','record','scope','orbit','plain','auto','out']){
   choose(id);frames.add(frame());
   check(by('count').textContent===n,'audition changed timeline');
  }
  check(frames.size>=7,'distinct frames '+frames.size);
+ frameSelect.value='wide';frameSelect.dispatchEvent(new Event('change'));
  button('followTrack');check(frame()===before,'return from audition');
  seek(15.32);choose('orbit');button('insert');check(by('count').textContent!==n,'insert');
  button('undo');check(by('count').textContent===n,'undo');

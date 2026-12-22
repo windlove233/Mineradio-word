@@ -20,6 +20,9 @@ function createExportPanel({style,state,scriptUrl,analysis}){
       <option>1080p · 60 fps　流畅</option>
       <option>4K · 30 fps　超高清</option>
     </select>
+    <label>画幅<select id="flow-frame" aria-label="MV 画幅">
+      <option value="wide">横屏 · 16:9</option><option value="tall">竖屏 · 9:16</option>
+    </select></label>
     <details><summary>片段与编码设置</summary>
       <fieldset>
         <label>起点（秒）<input name="start" type="number" min="0" step=".01" value="0"></label>
@@ -56,7 +59,25 @@ function createExportPanel({style,state,scriptUrl,analysis}){
   const folderLabel=()=>custom.querySelector('small').textContent=document.documentElement.dataset.flowlyricsFolder||'下载 / FlowLyrics';
   new MutationObserver(folderLabel).observe(document.documentElement,{attributes:true,attributeFilter:['data-flowlyrics-folder']});
   const profiles=[[1280,720,30,5],[1920,1080,30,12],[1920,1080,60,18],[3840,2160,30,38]];
-  status.textContent='整首歌曲 · 保留原声';
+  const frame=exportBox.querySelector('#flow-frame'),storageKey='flowlyrics.export.orientation';
+  const dimensions=(direction=frame.value)=>{
+    const [w,h]=quality.selectedIndex===4?[+field('width').value,+field('height').value]:profiles[quality.selectedIndex];
+    const short=Math.min(w,h),long=Math.max(w,h);
+    return direction==='tall'?[short,long]:[long,short];
+  };
+  function setOrientation(direction,remember=true){
+    const tall=direction==='tall';
+    frame.value=tall?'tall':'wide';
+    const w=field('width'),h=field('height');
+    if(tall?+w.value>+h.value:+w.value<+h.value)[w.value,h.value]=[h.value,w.value];
+    w.min=tall?240:320;h.min=tall?320:240;
+    w.max=tall?2160:3840;h.max=tall?3840:2160;
+    if(remember)try{localStorage.setItem(storageKey,frame.value);}catch{}
+    quality.onchange();
+  }
+  frame.onchange=()=>setOrientation(frame.value);
+  state.exportFrame={get direction(){return frame.value;},dimensions,setOrientation,get locked(){return frame.disabled;}};
+
   const encoder=advanced.querySelector('.flow-encoder');
   function syncEncoder(){
     const {flowlyricsNvenc,flowlyricsEncoder:mode,flowlyricsEncoderNote:note}=document.documentElement.dataset;
@@ -73,22 +94,33 @@ function createExportPanel({style,state,scriptUrl,analysis}){
       quality.add(new Option('2.5K · 120 fps　NVENC / 自定义'));
       quality.selectedIndex=4;
       custom.hidden=false;folderLabel();
-      status.textContent='2560 × 1440 · HEVC · 约 360–600 MB/分钟';
+      quality.onchange();
     }else if(!ready&&profiles.length===5){
       const wasNative=quality.selectedIndex===4;
       profiles.pop();quality.remove(4);
-      if(wasNative){quality.selectedIndex=1;custom.hidden=true;status.textContent='已切换到 1080p 通用编码';}
+      if(wasNative){quality.selectedIndex=1;quality.onchange();}
     }
   }
   quality.onchange=()=>{
     custom.hidden=quality.selectedIndex!==4;
     const [,,fps,mbps]=profiles[quality.selectedIndex];
     const seconds=window.audio?.duration;
-    status.textContent=fps===120?field('width').value+' × '+field('height').value+' · '+field('fps').value+
-      ' fps · '+field('codec').selectedOptions[0].textContent+' · '+field('rate').value+' Mbps':
-      Number.isFinite(seconds)?'预计 '+Math.ceil(seconds*(mbps+.192)/8)+' MB · '+fps+' fps':'整首歌曲 · 保留原声';
+    const [w,h]=dimensions();
+    const standard=Math.min(w,h)*16===Math.max(w,h)*9;
+    frame.options[0].textContent=standard?'横屏 · 16:9':'横屏 · 自定义';
+    frame.options[1].textContent=standard?'竖屏 · 9:16':'竖屏 · 自定义';
+    status.textContent=w+' × '+h+' · '+(custom.hidden?
+      fps+' fps'+(Number.isFinite(seconds)?' · 预计 '+Math.ceil(seconds*(mbps+.192)/8)+' MB':' · 保留原声'):
+      field('fps').value+' fps · '+field('codec').selectedOptions[0].textContent+' · '+field('rate').value+' Mbps');
   };
-  custom.oninput=()=>quality.onchange();
+  custom.oninput=()=>{
+    const w=+field('width').value,h=+field('height').value;
+    if(w>=240&&h>=240&&w!==h&&(w<h)!==(frame.value==='tall'))setOrientation(w<h?'tall':'wide');
+    else quality.onchange();
+  };
+  let initial;
+  try{initial=localStorage.getItem(storageKey);}catch{}
+  setOrientation(initial,false);
   let batchLabel='';
   function showProgress({percent,remaining,ext}){
     meter.value=percent;
@@ -136,11 +168,11 @@ function createExportPanel({style,state,scriptUrl,analysis}){
       status.textContent='请检查片段起止时间';return;
     }
     const native=quality.selectedIndex===4;
-    const profile=native?[...['width','height','fps','rate'].map(k=>Number(field(k).value)),field('codec').value]:profiles[quality.selectedIndex];
+    const profile=native?[...['width','height','fps','rate'].map(k=>Number(field(k).value)),field('codec').value]:[...dimensions(),...profiles[quality.selectedIndex].slice(2)];
     if(native&&Array.from(custom.querySelectorAll('input')).some(i=>!i.value||!i.reportValidity()))return;
     job=new AbortController();
     const {signal}=job;
-    advanced.disabled=quality.disabled=true;meter.value=0;meter.hidden=false;openFolder.hidden=true;
+    advanced.disabled=frame.disabled=quality.disabled=true;meter.value=0;meter.hidden=false;openFolder.hidden=true;
     label.textContent='取消导出';
     status.textContent='正在读取音频…';
     try{
@@ -197,7 +229,7 @@ function createExportPanel({style,state,scriptUrl,analysis}){
       status.textContent=signal.aborted?'已取消导出':(err.userMessage||'导出失败，请尝试本地音频或检查编码支持');
       if(!signal.aborted)console.warn('FlowLyrics export',err.name);
     }finally{
-      job=null;batchLabel='';advanced.disabled=quality.disabled=false;meter.hidden=true;label.textContent='一键导出 MV';
+      job=null;batchLabel='';advanced.disabled=frame.disabled=quality.disabled=false;meter.hidden=true;label.textContent='一键导出 MV';
       syncEncoder();
     }
   };

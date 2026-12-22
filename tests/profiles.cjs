@@ -2,7 +2,10 @@ const assert=require('node:assert/strict');
 const {validateProfile}=require('../flowlyrics-nvenc.cjs');
 assert.equal(validateProfile().fps,120);
 assert.equal(validateProfile([1920,1080,60,20,'h264']).codec,'h264');
-for(const invalid of [[321,240,30,30,'hevc'],[10000,720,60,20,'hevc'],[1920,1080,0,10,'hevc'],
+for(const [w,h] of [[720,1280],[1080,1920],[1440,2560],[2160,3840]]){
+  assert.deepEqual(validateProfile([w,h,120,48,'hevc']),{width:w,height:h,fps:120,rate:48,codec:'hevc'});
+}
+for(const invalid of [[2160,3842,60,20,'hevc'],[2560,2560,30,30,'hevc'],[719,1280,30,5,'hevc'],[321,240,30,30,'hevc'],[10000,720,60,20,'hevc'],[1920,1080,0,10,'hevc'],
   [1920,1080,60,1,'h264'],[1280,720,60,20,'other']])assert.throws(()=>validateProfile(invalid));
 const {preferences,markers,songKey,schedule,sanitize,plan,frameShot}=require('../flowlyrics.js');
 const config=preferences({enabled:true,lines:false,delay:150});

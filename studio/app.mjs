@@ -22,7 +22,24 @@ const icons={
   orbit:'M12 4a8 8 0 1 0 .1 0M5 12C-8 25 33 8 20 8M13 9a2 2 0 1 0 .1 0'
 };
 const renderer=createRenderer($('screen'));
-renderer.resize(1280,720);
+const frame=$('frame'),originalFrame=host?.frame?.direction||'wide';
+frame.value=originalFrame;
+frame.disabled=!!host?.frame?.locked;
+function resizePreview(){
+  const tall=frame.value==='tall';
+  let [w,h]=host?.frame?.dimensions(frame.value)||[];
+  if(!w||!h)[w,h]=tall?[720,1280]:[1280,720];
+  const ratio=1280/Math.max(w,h);
+  const width=Math.max(1,Math.round(w*ratio)),height=Math.max(1,Math.round(h*ratio));
+  $('stage').style.aspectRatio=width+' / '+height;
+  if(Math.min(w,h)*16!==Math.max(w,h)*9){
+    frame.options[0].textContent='横屏 自定义';frame.options[1].textContent='竖屏 自定义';
+  }
+  frame.title=w+' × '+h;
+  renderer.resize(width,height);
+}
+resizePreview();
+frame.onchange=()=>{resizePreview();draw(player.time(),player.playing);};
 const player=transport(draw,host?.volume);
 const bins=new Uint8Array(2048);
 let song,settings,points,score,audition=null,review=null,looping=false,busy=false,dirty=false;
@@ -333,7 +350,8 @@ if(typeof MR_EMBEDDED==='undefined'?host:MR_EMBEDDED){
   observer.observe($('strip'));
   note('试播后点击写入，再应用到本曲。返回会保留 MR 原播放位置。');
   return {
-    get dirty(){return dirty;},
+    get direction(){return frame.value;},
+    get dirty(){return dirty||frame.value!==originalFrame;},
     pause(){player.pause();},
     snapshot,
     stop(){cancelAnimationFrame(queued);observer.disconnect();player.dispose();renderer.textures.clear();}

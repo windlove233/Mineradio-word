@@ -67,7 +67,7 @@ export async function openEditor(state,analysis,apply){
     // Preview has an independent clock so seeking never advances MR's queue.
     resume=!a.paused;a.pause();
     main.hidden=false;
-    editor=mountEditor(root,{song,settings:state.settings,points:state.points,
+    editor=mountEditor(root,{song,frame:state.exportFrame,settings:state.settings,points:state.points,
       position:Math.min(a.currentTime,buffer.duration),volume:a.muted?0:a.volume});
     a.addEventListener('play',()=>{resume=false;editor.pause();},{signal});
     $('apply').disabled=false;
@@ -76,6 +76,7 @@ export async function openEditor(state,analysis,apply){
         if(!current())throw Error('歌曲已切换，无法覆盖其他歌曲。请返回 MR。');
         const {settings,points}=editor.snapshot();
         apply(readProgram(writeProgram(settings,points),state.settings,a.duration));
+        if(editor.direction!==state.exportFrame.direction)state.exportFrame.setOrientation(editor.direction);
         close();
       }catch(error){$('status').textContent=error.message;}
     };

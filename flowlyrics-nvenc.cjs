@@ -11,7 +11,8 @@ function validateProfile(profile=[2560,1440,120,48,'hevc']){
   if(!Array.isArray(profile))throw Error('Invalid profile');
   const [width,height,fps,rate,codec]=profile;
   if(![width,height,fps,rate].every(Number.isSafeInteger)||width%2||height%2||
-    width<320||width>3840||height<240||height>2160||![24,25,30,48,50,60,100,120].includes(fps)||
+    Math.min(width,height)<240||Math.min(width,height)>2160||
+    Math.max(width,height)<320||Math.max(width,height)>3840||![24,25,30,48,50,60,100,120].includes(fps)||
     rate<2||rate>200||!['hevc','h264'].includes(codec))throw Error('Invalid profile');
   return {width,height,fps,rate,codec};
 }
@@ -206,7 +207,7 @@ function connect(ffmpeg,folder,settings){
           return fail('NVENC 未能完成编码，请检查显卡驱动和磁盘空间');
         }
         try{
-          const file=title+' - FlowLyrics '+height+'p'+fps+' - '+randomUUID().slice(0,8)+'.mp4';
+          const file=title+' - FlowLyrics '+(height>width?width+'x'+height+'-':height+'p')+fps+' - '+randomUUID().slice(0,8)+'.mp4';
           const dest=path.join(folder,file);
           try{fs.linkSync(temp,dest);}
           catch(err){
